@@ -71,8 +71,16 @@ impl Card {
         let removed = self.removed.lock().unwrap();
         sessions::settle(&mut listing.rows, |row| removed.iter().any(|r| r.id == row.lasting_id()));
         listing.rows.sort_by_key(|row| row.status);
-        sessions::arrange(&mut listing.rows, &self.order.lock().unwrap());
+        let mut order = self.order.lock().unwrap();
+        if sessions::arrange(&mut listing.rows, &mut order) {
+            self.save_order(&order);
+        }
         listing
+    }
+
+    fn save_order(&self, order: &[String]) {
+        // Not saved, the order still holds until the card closes.
+        let _ = std::fs::write(&self.order_file, serde_json::to_vec(order).unwrap());
     }
 
     fn change_removed(&self, change: impl FnOnce(&mut Vec<sessions::Removed>)) {
@@ -132,8 +140,7 @@ fn open_chat(card: State<Card>, id: &str) -> bool {
 fn reorder(card: State<Card>, ids: Vec<String>) {
     let mut order = card.order.lock().unwrap();
     *order = sessions::reordered(&order, ids);
-    // Not saved, the order still holds until the card closes.
-    let _ = std::fs::write(&card.order_file, serde_json::to_vec(&*order).unwrap());
+    card.save_order(&order);
 }
 
 /// The corner grip in the page: macOS cannot start a resize from inside a window by itself.

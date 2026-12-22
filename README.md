@@ -37,7 +37,7 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 - The sun or moon at the top switches between light and dark. Until you use it, the card follows your system.
 - Drag it by its top bar, resize it with the bottom-right corner or any edge, close it with ✕. It remembers its place.
 - Click a chat to open it. A chat in the Claude desktop app opens there; for one in a terminal, the terminal's window comes to the front (the window, not the tab).
-- Drag a chat up or down to choose your own order. From then on chats stay where you put them, and new ones appear on top. Subchats move along with their chat. With the keyboard: Tab to a chat, Enter opens it, Alt+↑ or Alt+↓ moves it.
+- New chats come at the bottom, and every chat keeps its place. Drag one up or down to choose your own order. Subchats move along with their chat. With the keyboard: Tab to a chat, Enter opens it, Alt+↑ or Alt+↓ moves it.
 - A chat started from another chat stands under it, with a line between them. If that other chat is not on the card, the row says "from" and its name.
 - It stays open when you close the session you started it from.
 

@@ -335,17 +335,41 @@ fn own_process_is_alive_and_an_ended_one_is_not() {
 }
 
 #[test]
-fn a_chosen_order_holds_and_new_chats_come_on_top() {
+fn a_chosen_order_holds_and_new_chats_come_last() {
     let mut idle = busy("idle");
     idle["status"] = json!("idle");
     let shown = |order: &[&str]| -> Vec<String> {
         let mut rows = config(&[busy("a"), busy("b"), idle.clone()]).list().rows;
-        arrange(&mut rows, &order.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+        arrange(&mut rows, &mut order.iter().map(|id| id.to_string()).collect());
         rows.into_iter().map(|r| r.id).collect()
     };
     assert_eq!(shown(&[]), ["a", "b", "idle"]);
     assert_eq!(shown(&["idle", "gone", "b", "a"]), ["idle", "b", "a"]);
-    assert_eq!(shown(&["idle", "a"]), ["b", "idle", "a"]);
+    assert_eq!(shown(&["idle", "a"]), ["idle", "a", "b"]);
+}
+
+#[test]
+fn chats_keep_the_order_they_came_in() {
+    let c = config(&[busy("a"), busy("b"), busy("c")]);
+    let mut order = vec![];
+    let mut shown = |ids: &[&str]| {
+        let mut all = c.list().rows;
+        let mut rows: Vec<Row> = ids.iter().map(|id| all.remove(all.iter().position(|r| r.id == *id).unwrap())).collect();
+        let new = arrange(&mut rows, &mut order);
+        (rows.into_iter().map(|r| r.id).collect::<Vec<_>>().join(" "), new)
+    };
+    assert_eq!(shown(&["b"]), ("b".into(), true));
+    assert_eq!(shown(&["a", "b"]), ("b a".into(), true));
+    assert_eq!(shown(&["c", "a"]), ("a c".into(), true));
+    assert_eq!(shown(&["a", "b", "c"]), ("b a c".into(), false), "one that comes back takes its own place");
+}
+
+#[test]
+fn the_remembered_order_forgets_chats_that_are_gone_before_listed_ones() {
+    let mut rows = config(&[busy("a"), busy("new")]).list().rows;
+    let mut order: Vec<String> = ["a".into()].into_iter().chain((0..499).map(|i| format!("gone{i}"))).collect();
+    assert!(arrange(&mut rows, &mut order));
+    assert_eq!((order.len(), order[0].as_str(), order[1].as_str(), order[499].as_str()), (500, "a", "gone1", "new"));
 }
 
 #[test]
@@ -591,7 +615,7 @@ fn subchats_follow_the_chat_they_came_from() {
         for (child, parent) in [("c1", "p"), ("c2", "p"), ("cc", "c1")] {
             rows.iter_mut().find(|r| r.id == child).unwrap().parent = Some(parent.into());
         }
-        arrange(&mut rows, &order.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+        arrange(&mut rows, &mut order.iter().map(|id| id.to_string()).collect());
         rows.into_iter().map(|r| r.id).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(shown(&[]), "a b p c1 cc c2", "a working subchat takes its idle parent along");
@@ -603,7 +627,7 @@ fn subchats_follow_the_chat_they_came_from() {
 fn chats_that_came_from_each_other_are_all_listed() {
     let mut rows = config(&[busy("a"), busy("b")]).list().rows;
     (rows[0].parent, rows[1].parent) = (Some("b".into()), Some("a".into()));
-    arrange(&mut rows, &[]);
+    arrange(&mut rows, &mut vec![]);
     assert_eq!(rows.len(), 2);
 }
 

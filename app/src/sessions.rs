@@ -133,14 +133,13 @@ pub fn reordered(old: &[String], mut ids: Vec<String>) -> Vec<String> {
             ids.insert(before.map_or(0, |at| at + 1), id.clone());
         }
     }
-    // shortcut: chats that are gone for good stay in it too, so it stops at 500.
-    ids.truncate(500);
     ids
 }
 
-/// A subchat always follows the chat it came from.
-pub fn arrange(rows: &mut Vec<Row>, order: &[String]) {
-    let place = |row: &Row| order.iter().position(|id| *id == row.id).map_or(0, |i| i + 1);
+/// Puts new chats last and remembers them in `order`; tells whether there were any. A subchat
+/// always follows the chat it came from.
+pub fn arrange(rows: &mut Vec<Row>, order: &mut Vec<String>) -> bool {
+    let place = |row: &Row| order.iter().position(|id| *id == row.id).unwrap_or(usize::MAX);
     let mut rest: Vec<Option<Row>> = std::mem::take(rows).into_iter().map(Some).collect();
     // Every row with its first chat: a family stands where that one was put, or else its first member.
     let mut firsts: Vec<(usize, usize, usize)> = vec![];
@@ -164,6 +163,19 @@ pub fn arrange(rows: &mut Vec<Row>, order: &[String]) {
         next.extend(children.into_iter().rev());
         rows.push(row);
     }
+    let known = order.len();
+    for row in rows.iter() {
+        if !order.contains(&row.id) {
+            order.push(row.id.clone());
+        }
+    }
+    let new = order.len() > known;
+    // shortcut: a chat that is gone keeps its place until 500 are remembered.
+    while order.len() > 500 {
+        let Some(gone) = order.iter().position(|id| !rows.iter().any(|row| row.id == *id)) else { break };
+        order.remove(gone);
+    }
+    new
 }
 
 /// `asks` tells whether the desktop app has a permission card open in a chat, `started` whether a
