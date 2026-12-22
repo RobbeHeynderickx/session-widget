@@ -29,8 +29,13 @@ jobs:
         with: { name: windows, path: dist }
 
   macos:
-    # Intel machine: GitHub's arm64 Mac runners were queueing for over half an hour. The build is universal either way.
-    runs-on: macos-15-intel
+    # Asked of both kinds of Mac runner: on a busy day either can sit unclaimed until GitHub drops the job.
+    # The app is universal from either one, and the release takes whichever build came through.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
@@ -46,17 +51,23 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           mkdir dist && ditto -c -k --keepParent "$app" dist/session-widget-macos-universal.zip
       - uses: actions/upload-artifact@v7
-        with: { name: macos, path: dist }
+        with: { name: 'macos-${{ matrix.runner }}', path: dist }
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Goes ahead when Windows built and nobody cancelled the run, even if one Mac runner never showed up.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' }}
     needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
-        with: { path: dist, merge-multiple: true }
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "The widget app. The plugin downloads the right file by itself."
+        with: { path: parts }
+      - run: |
+          mkdir dist && cp parts/windows/* dist/
+          zip=$(ls parts/macos-*/session-widget-macos-universal.zip 2>/dev/null | head -n 1)
+          [ -n "$zip" ] || { echo "No Mac build came through."; exit 1; }
+          cp "$zip" dist/
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "The widget app. The plugin downloads the right file by itself."
         env:
           GH_TOKEN: ${{ github.token }}
