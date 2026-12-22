@@ -29,7 +29,8 @@ jobs:
         with: { name: windows, path: dist }
 
   macos:
-    runs-on: macos-latest
+    # Intel machine: GitHub's arm64 Mac runners were queueing for over half an hour. The build is universal either way.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
