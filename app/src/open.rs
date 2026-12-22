@@ -1,15 +1,19 @@
 //! Brings a session's chat to the front: the desktop app at that chat, or the window its terminal is in.
 
 pub fn open(pid: u32, chat: Option<&str>) -> bool {
-    chat.and_then(link).is_some_and(|url| open_link(&url)) || show_window(pid)
+    chat.and_then(link).is_some_and(|url| open_link(&url)) || pid != 0 && show_window(pid)
 }
 
-/// The link behind the desktop app's own taskbar menu.
-// shortcut: Anthropic does not document it; use a documented link once there is one.
+/// The link behind the desktop app's own taskbar menu, or for a remote chat its address in the app.
+// shortcut: Anthropic documents neither; use a documented link once there is one.
 fn link(chat: &str) -> Option<String> {
-    let id = chat.strip_prefix("local_")?;
+    let (place, id) = chat.split_once('_')?;
     let valid = (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    valid.then(|| format!("claude://code/continue?session={chat}"))
+    match place {
+        "local" if valid => Some(format!("claude://code/continue?session={chat}")),
+        "session" if valid => Some(format!("claude://claude.ai/epitaxy/{chat}")),
+        _ => None,
+    }
 }
 
 #[cfg(windows)]
@@ -177,5 +181,14 @@ mod tests {
         // The desktop app keeps the Claude Code it runs here; opening that would start a second one.
         let own = "/Users/x/Library/Application Support/Claude/claude-code/2/claude.app/Contents/MacOS/claude";
         assert_eq!(app_bundle(own), None);
+    }
+
+    #[test]
+    fn a_remote_chat_opens_in_the_desktop_app() {
+        assert_eq!(link("session_01AbC").as_deref(), Some("claude://claude.ai/epitaxy/session_01AbC"));
+        for bad in ["session_", "session_a/../b", "session_a?x", "session_a b", "cse_01AbC", "other_1", "session"] {
+            assert_eq!(link(bad), None, "{bad}");
+        }
+        assert!(!open(0, Some("cse_01AbC")), "a chat without a process has no window");
     }
 }

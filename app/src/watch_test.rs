@@ -41,7 +41,7 @@ const ANSWERED: &str = "Received permission response for 1f-2: once (tool: mcp__
 
 fn row(chat: Option<&str>, status: Status) -> Row {
     let chat = chat.map(String::from);
-    Row { id: "s".into(), title: "T".into(), kind: Kind::Code, status, need: None, detail: String::new(), active_at: 1, pid: 7, chat }
+    Row { id: "s".into(), title: "T".into(), kind: Kind::Code, status, need: None, detail: String::new(), active_at: 1, parent: None, from: None, awaited: false, pid: 7, chat }
 }
 
 /// Reads the log and shows this one row, with or without its window in front.

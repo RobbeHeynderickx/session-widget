@@ -25,6 +25,8 @@ pub struct Listing {
 pub enum Status {
     Working,
     Waiting,
+    /// At rest until a chat it started is done.
+    Holding,
     /// At rest, and the person has not looked at it since.
     Finished,
     Idle,
@@ -47,6 +49,9 @@ pub enum Kind {
     Code,
     Terminal,
     Cowork,
+    /// Claude Code on another computer of the person.
+    Remote,
+    Cloud,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -58,6 +63,13 @@ pub struct Row {
     pub need: Option<Need>,
     pub detail: String,
     pub active_at: u64,
+    /// The row of the chat it was started from.
+    pub parent: Option<String>,
+    /// The title of that chat, also when it is not listed.
+    pub from: Option<String>,
+    /// That chat goes on when this one is done.
+    #[serde(skip)]
+    pub awaited: bool,
     #[serde(skip)]
     pub pid: u32,
     /// The desktop app's own id for this chat.
@@ -66,8 +78,74 @@ pub struct Row {
 }
 
 /// Puts the rows in the order the person dragged them into; chats that are not in it yet come on top.
-pub fn arrange(rows: &mut [Row], order: &[String]) {
-    rows.sort_by_key(|row| order.iter().position(|id| *id == row.id).map_or(0, |i| i + 1));
+/// Marks the chats that wait for one they started, and drops those where nothing happens.
+pub fn settle(rows: &mut Vec<Row>) {
+    // One step up the family each time round: the chat a chat waits for can be waiting itself.
+    loop {
+        let mut found = vec![];
+        for (i, row) in rows.iter().enumerate().filter(|(_, row)| matches!(row.status, Status::Idle | Status::Finished)) {
+            let busy = |r: &&Row| r.awaited && r.parent.as_ref() == Some(&row.id) && matches!(r.status, Status::Working | Status::Waiting | Status::Holding);
+            let awaited: Vec<_> = rows.iter().filter(busy).collect();
+            match awaited[..] {
+                [] => {}
+                [one] => found.push((i, format!("Waiting for {}", one.title))),
+                _ => found.push((i, format!("Waiting for {} chats", awaited.len()))),
+            }
+        }
+        if found.is_empty() {
+            break;
+        }
+        for (i, detail) in found {
+            (rows[i].status, rows[i].detail) = (Status::Holding, detail);
+        }
+    }
+    rows.retain(|row| row.status != Status::Idle);
+    let listed: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+    for row in rows {
+        row.parent = row.parent.take().filter(|id| listed.contains(id));
+    }
+}
+
+/// The order to keep when the person puts the listed chats in this one: a chat that is not listed
+/// now stays behind the one it stood behind.
+pub fn reordered(old: &[String], mut ids: Vec<String>) -> Vec<String> {
+    for (i, id) in old.iter().enumerate() {
+        if !ids.contains(id) {
+            let before = i.checked_sub(1).and_then(|i| ids.iter().position(|id| *id == old[i]));
+            ids.insert(before.map_or(0, |at| at + 1), id.clone());
+        }
+    }
+    // shortcut: chats that are gone for good stay in it too, so it stops at 500.
+    ids.truncate(500);
+    ids
+}
+
+/// A subchat always follows the chat it came from.
+pub fn arrange(rows: &mut Vec<Row>, order: &[String]) {
+    let place = |row: &Row| order.iter().position(|id| *id == row.id).map_or(0, |i| i + 1);
+    let mut rest: Vec<Option<Row>> = std::mem::take(rows).into_iter().map(Some).collect();
+    // Every row with its first chat: a family stands where that one was put, or else its first member.
+    let mut firsts: Vec<(usize, usize, usize)> = vec![];
+    for i in 0..rest.len() {
+        let mut first = i;
+        for _ in 0..rest.len() {
+            let parent = rest[first].as_ref().and_then(|row| row.parent.as_ref());
+            let Some(up) = parent.and_then(|id| rest.iter().position(|r| r.as_ref().is_some_and(|r| r.id == *id))) else { break };
+            first = up;
+        }
+        if !firsts.iter().any(|(_, _, f)| *f == first) {
+            firsts.push((place(rest[first].as_ref().unwrap()), i, first));
+        }
+    }
+    firsts.sort();
+    let mut next: Vec<usize> = firsts.into_iter().rev().map(|(_, _, first)| first).collect();
+    while let Some(i) = next.pop() {
+        let Some(row) = rest[i].take() else { continue };
+        let mut children: Vec<usize> = (0..rest.len()).filter(|c| rest[*c].as_ref().is_some_and(|r| r.parent.as_ref() == Some(&row.id))).collect();
+        children.sort_by_key(|c| (place(rest[*c].as_ref().unwrap()), *c));
+        next.extend(children.into_iter().rev());
+        rows.push(row);
+    }
 }
 
 /// `asks` tells whether the desktop app has a permission card open in a chat, `started` whether a
@@ -106,6 +184,11 @@ pub fn list_sessions(
     }
 }
 
+/// The row of a chat that has no process now, from what a record of it would say.
+pub fn asleep(config: &Path, record: &Value, now_ms: u64) -> Row {
+    row(config, record, now_ms, &|_| false, &|_, _| true)
+}
+
 fn row(
     config: &Path,
     record: &Value,
@@ -125,7 +208,7 @@ fn row(
     let status = match (record["status"].as_str(), turn_over(&lines)) {
         (Some("busy"), _) => Status::Working,
         (Some("waiting"), _) => Status::Waiting,
-        (Some("idle"), _) => Status::Idle,
+        (Some("idle" | "shell"), _) => Status::Idle,
         // Older versions record no status. A turn from before this process started died with the previous one.
         (_, Some(false)) if changed >= record["startedAt"].as_u64() => Status::Working,
         (_, None) if changed.is_some_and(|ms| ms + FRESH_MS >= now_ms) => Status::Working,
@@ -152,8 +235,10 @@ fn row(
             let (need, detail) = waiting_for(record["waitingFor"].as_str().unwrap_or(""), &lines);
             (status, need, detail)
         }
-        Status::Finished | Status::Idle => match left_open(&lines).or_else(|| proposal(&lines, false)) {
+        Status::Holding | Status::Finished | Status::Idle => match left_open(&lines).or_else(|| proposal(&lines, false)) {
             Some((need, detail)) => (Status::Waiting, Some(need), detail),
+            // At rest itself, while a command it started still runs.
+            None if record["status"] == "shell" => (Status::Working, None, brief(&doing(&lines))),
             None => (status, None, String::new()),
         },
     };
@@ -171,6 +256,9 @@ fn row(
         need,
         detail,
         active_at: record["updatedAt"].as_u64().or(changed).or(record["startedAt"].as_u64()).unwrap_or(0),
+        parent: None,
+        from: None,
+        awaited: false,
         pid,
         chat: chat.map(String::from),
     }
@@ -290,7 +378,7 @@ fn not_started(lines: &[Value], started: impl Fn(u64) -> bool) -> bool {
 }
 
 /// `2026-12-22T10:44:23.123Z` in milliseconds since 1970.
-fn epoch_ms(iso: &str) -> Option<u64> {
+pub fn epoch_ms(iso: &str) -> Option<u64> {
     let n = |from: usize, to: usize| iso.get(from..to)?.parse::<u64>().ok();
     let (year, month, day) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
     // Counting years from March puts the leap day at the end.

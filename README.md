@@ -1,10 +1,10 @@
 # Session Widget
 
-A small floating card that stays above your other windows and lists every Claude Code
-session running on this computer, with one line on what each is doing. Open it from any
-Claude Code session with `/widget`.
+A small floating card that stays above your other windows and lists every active Claude Code
+chat, with one line on what each is doing: on this computer, on your other computers and in the
+cloud. Open it from any Claude Code session with `/widget`.
 
-<img src="docs/card.png" width="300" alt="The card listing eight sessions" />
+<img src="docs/card.png" width="300" alt="The card listing chats, some with subchats under them" />
 
 ## Install
 
@@ -31,10 +31,12 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 
 - `/widget` opens the card. The first time, it downloads the app (a few MB) from this
   repository's releases, checks it against the fingerprint in the plugin, and opens it.
-- The number at the top counts what matters most: sessions waiting for you, else finished ones you have not opened yet, else working, else idle.
+- The number at the top counts what matters most: sessions waiting for you, else finished ones you have not opened yet, else working.
+- Only active chats are listed. One where nothing happens, and that you have seen, goes away until it does something again.
 - Drag it by its top bar, resize it with the bottom-right corner or any edge, close it with ✕. It remembers its place.
 - Click a chat to open it. A chat in the Claude desktop app opens there; for one in a terminal, the terminal's window comes to the front (the window, not the tab).
-- Drag a chat up or down to choose your own order. From then on chats stay where you put them, and new ones appear on top. With the keyboard: Tab to a chat, Enter opens it, Alt+↑ or Alt+↓ moves it.
+- Drag a chat up or down to choose your own order. From then on chats stay where you put them, and new ones appear on top. Subchats move along with their chat. With the keyboard: Tab to a chat, Enter opens it, Alt+↑ or Alt+↓ moves it.
+- A chat started from another chat stands under it, with a line between them. If that other chat is not on the card, the row says "from" and its name.
 - It stays open when you close the session you started it from.
 
 | Mark | Meaning |
@@ -46,7 +48,7 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 | red, **!** | stopped by an error or a usage limit |
 | orange, half disc | waiting for you, reason unknown |
 | green tile, dot | finished, and you have not opened it since |
-| ring | idle |
+| grey tile, hourglass | waiting for a chat it started to finish; the second line says which |
 
 The small sign on the right says where the session is:
 
@@ -55,13 +57,16 @@ The small sign on the right says where the session is:
 | `</>` | Claude Code in the desktop app or VS Code |
 | `>_` in a filled window | Claude Code in a terminal, or started by a script |
 | speech bubble | Cowork (see Limits) |
+| blue globe | Claude Code on another computer of yours, or in the cloud; the second line says which, unless it has finished |
 
 ## What it reads
 
 The card reads Claude's own session records (`~/.claude/sessions`) and the last 64 KB of
 each running session's log (`~/.claude/projects`), every two seconds. From the
 Claude desktop app's own log (`main.log`) it takes three things: which chat is open, when a
-chat finished, and whether a permission question is open. It changes nothing in any of
+chat finished, and whether a permission question is open. From the app's own files it also takes
+which chat was started from which (`claude-code-sessions`), and the list of remote chats it last
+fetched (its `IndexedDB` folder), with this computer's name in that list from `~/.claude.json`. It changes nothing in any of
 these and sends nothing over the network. The only download is the app itself, by `/widget`.
 
 These files are Claude's internal format and can change in any update. If that happens the
@@ -69,9 +74,12 @@ card says it can't read the session data. The link that opens a chat in the desk
 
 ## Limits
 
-- Claude Code sessions on this computer only: no claude.ai chats, in a browser or in the desktop
-  app, no cloud sessions, no sessions inside WSL. Cowork normally keeps its sessions in a sandbox
-  of its own, where the card cannot see them.
+- Remote chats come from the Claude desktop app, so they need that app, and are as fresh as its
+  last look: it can go ten minutes or more without one. Older news says so ("9 min ago"), and after twelve hours it is
+  dropped. Chats on another computer show while that computer is connected through Remote Control.
+- Which chat started which is only known for chats in the desktop app and remote ones.
+- No claude.ai chats, in a browser or in the desktop app, and no sessions inside WSL. Cowork normally keeps its sessions in a sandbox
+  of its own, where the card cannot see them; tasks it runs in the cloud show while they work.
 - One Claude config folder: the one used by the session that opened the card.
 - Older versions of Claude Code do not always record their state. For those the card goes by the session's log and, for a command, by whether it runs. An approval for a command or a file edit shows after ten seconds; one for another tool, such as a web page, looks like work.
 - A finished session counts as a question when one is near the end of its last message, so now and then a rhetorical question will too. So does a request to report back ("tell me when it is saved"), in English and Dutch.

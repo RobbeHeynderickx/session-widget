@@ -4,6 +4,7 @@ const headline = document.getElementById('headline')
 let shown
 let press // the row under a held mouse button: { row, y, dragging }
 let moves = 0
+let turns = 0
 
 // Titles and details come from session files: always textContent, never innerHTML.
 function el(tag, className, text) {
@@ -14,31 +15,59 @@ function el(tag, className, text) {
 }
 
 // What is inside each sign is drawn by the style sheet.
-const KINDS = { code: 'Claude Code in an app', terminal: 'Claude Code in a terminal', cowork: 'Cowork' }
+const KINDS = {
+  code: 'Claude Code in an app',
+  terminal: 'Claude Code in a terminal',
+  cowork: 'Cowork',
+  remote: 'Claude Code on another computer',
+  cloud: 'Claude Code in the cloud',
+}
 
-function row({ id, title, kind, status, need, detail }) {
-  const item = el('button', `row ${status} ${need ?? ''}${status === 'idle' || !detail ? ' single' : ''}`)
+function row({ id, title, kind, status, need, detail, parent, from }, depth) {
+  const item = el('button', `row ${status} ${need ?? ''}${detail ? '' : ' single'}`)
   item.type = 'button'
   item.dataset.id = id
+  item.dataset.depth = depth
   const mark = el('span', 'mark')
   mark.setAttribute('role', 'img')
-  mark.setAttribute('aria-label', need ?? status)
+  mark.setAttribute('aria-label', need ?? (status === 'holding' ? 'waiting for another chat' : status))
   const sign = el('span', `kind ${kind}`)
   sign.setAttribute('role', 'img')
   sign.setAttribute('aria-label', KINDS[kind])
   sign.title = KINDS[kind]
   item.append(mark, el('span', 'title', title), sign)
-  if (status === 'idle') item.append(el('span', 'idle-label', 'idle'))
-  else if (detail) item.append(el('span', 'detail', detail))
-  const entry = el('li', '')
+  if (detail) item.append(el('span', 'detail', detail))
+  if (from && !parent) item.append(el('span', 'from', `from ${from}`))
+  const entry = el('li', depth ? 'sub' : '')
+  entry.style.setProperty('--depth', Math.min(depth, 3))
+  if (from) {
+    item.title = `Subchat of ${from}`
+    item.setAttribute('aria-description', item.title)
+  }
   entry.append(item)
   return entry
+}
+
+// The line from a chat to its next subchat runs on past everything in between.
+function connect(entries) {
+  const open = new Set()
+  for (const entry of entries.toReversed()) {
+    const own = Math.min(depth(entry), 3)
+    for (const level of [...open]) if (level > own) open.delete(level)
+    for (const level of open) {
+      const line = el('i', 'line')
+      line.style.setProperty('--level', level)
+      entry.append(line)
+    }
+    if (own) open.add(own)
+  }
 }
 
 // What needs the person comes first, then what is running.
 function summary(rows) {
   if (!rows.length) return []
-  const top = ['waiting', 'finished', 'working', 'idle'].find(status => rows.some(r => r.status === status))
+  // A chat that waits for another is never alone: that one is counted.
+  const top = ['waiting', 'finished', 'working'].find(status => rows.some(r => r.status === status))
   return [el('span', 'count', rows.filter(r => r.status === top).length), top]
 }
 
@@ -47,10 +76,14 @@ function render({ recognised, version, rows }) {
   if (!recognised) {
     list.replaceChildren(el('p', 'note', `Can't read Claude's session data${version ? ` (Claude version ${version})` : ''}`))
   } else if (!rows.length) {
-    list.replaceChildren(el('p', 'note', 'No Claude sessions running'))
+    list.replaceChildren(el('p', 'note', 'No active chats'))
   } else {
     const items = el('ul', 'rows')
-    items.append(...rows.map(row))
+    // A chat comes before its subchats.
+    const depths = {}
+    for (const r of rows) depths[r.id] = r.parent in depths ? depths[r.parent] + 1 : 0
+    items.append(...rows.map(r => row(r, depths[r.id])))
+    connect([...items.children])
     const top = list.scrollTop
     const focused = document.activeElement.dataset.id
     list.replaceChildren(items)
@@ -61,15 +94,29 @@ function render({ recognised, version, rows }) {
 
 const rowFor = id => [...list.querySelectorAll('.row')].find(r => r.dataset.id === id)
 
-async function refresh() {
+const depth = entry => +entry.firstChild.dataset.depth
+
+// A chat's place in the list with those of its subchats.
+function family(entry) {
+  const all = [entry]
+  for (let next = entry.nextElementSibling; next && depth(next) > depth(entry); next = next.nextElementSibling) all.push(next)
+  return all
+}
+
+async function load() {
   const before = moves
+  const turn = ++turns
   const result = await invoke('list').catch(() => ({ recognised: false, rows: [] }))
   const next = JSON.stringify(result)
   // A new list under a held button would lose the click or the drag.
-  if (next !== shown && !press && before === moves) {
+  if (next !== shown && !press && before === moves && turn === turns) {
     render(result)
     shown = next
   }
+}
+
+async function refresh() {
+  await load()
   setTimeout(refresh, 2000)
 }
 
@@ -79,9 +126,12 @@ async function open(row) {
   row.replaceChildren(row.firstChild, el('span', 'title', "Can't find this chat's window"))
 }
 
-function reorder() {
+async function reorder() {
   moves++
-  invoke('reorder', { ids: [...list.querySelectorAll('.row')].map(r => r.dataset.id) })
+  await invoke('reorder', { ids: [...list.querySelectorAll('.row')].map(r => r.dataset.id) })
+  // A subchat dropped away from its chat goes back to it.
+  shown = undefined
+  load()
 }
 
 // The list holds the pointer, not the row: a row loses it when it moves in the page.
@@ -96,11 +146,14 @@ list.addEventListener('pointermove', e => {
   press.dragging = true
   press.row.classList.add('dragging')
   const entry = press.row.parentElement
+  const moving = (press.moving ??= family(entry))
   const next = [...entry.parentElement.children].find(other => {
     const { top, height } = other.getBoundingClientRect()
-    return other !== entry && e.clientY < top + height / 2
+    return !moving.includes(other) && e.clientY < top + height / 2
   })
-  if (next !== (entry.nextElementSibling ?? undefined)) entry.parentElement.insertBefore(entry, next ?? null)
+  if (next !== (moving.at(-1).nextElementSibling ?? undefined)) {
+    for (const each of moving) entry.parentElement.insertBefore(each, next ?? null)
+  }
   entry.scrollIntoView({ block: 'nearest' })
 })
 list.addEventListener('pointerup', e => {
@@ -123,8 +176,13 @@ list.addEventListener('keydown', e => {
   const entry = e.target.closest('.row')?.parentElement
   if (!entry || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
   e.preventDefault()
-  if (e.key === 'ArrowUp') entry.previousElementSibling?.before(entry)
-  else entry.nextElementSibling?.after(entry)
+  const mine = family(entry)
+  let other = e.key === 'ArrowUp' ? entry.previousElementSibling : mine.at(-1).nextElementSibling
+  while (other && depth(other) > depth(entry)) other = other.previousElementSibling
+  // Never past the chat it came from.
+  if (!other || depth(other) !== depth(entry)) return
+  if (e.key === 'ArrowUp') other.before(...mine)
+  else family(other).at(-1).after(...mine)
   e.target.focus()
   reorder()
 })

@@ -11,6 +11,8 @@
   --approval: #ffd54a;
   --error: #ff7f87;
   --finished: #5fd38d;
+  --holding: #b9bdcb;
+  --elsewhere: #1668c7;
   --on-colour: #1a1420;
 }
 
@@ -22,6 +24,7 @@
     --ink: #f3f4f8;
     --quiet: #a3a7b5;
     --hover: #343742;
+    --elsewhere: #6cb6ff;
   }
 }
 
@@ -153,6 +156,34 @@ main::-webkit-scrollbar-thumb {
   list-style: none;
 }
 
+.sub {
+  position: relative;
+  padding-left: calc(22px * var(--depth));
+}
+
+/* A line from the chat above to its subchat. */
+.sub::before {
+  position: absolute;
+  top: -5px;
+  left: calc(22px * var(--depth) - 11px);
+  width: 8px;
+  height: calc(50% + 5px);
+  border: solid var(--quiet);
+  border-width: 0 0 1.5px 1.5px;
+  border-bottom-left-radius: 7px;
+  content: "";
+  opacity: 0.7;
+}
+
+.line {
+  position: absolute;
+  top: -5px;
+  bottom: 0;
+  left: calc(22px * var(--level) - 11px);
+  border-left: 1.5px solid var(--quiet);
+  opacity: 0.7;
+}
+
 .row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -203,6 +234,21 @@ main::-webkit-scrollbar-thumb {
   color: var(--quiet);
 }
 
+/* Said in words only when the chat it came from is not above it. */
+.from {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--quiet);
+}
+
+.waiting .from {
+  color: inherit;
+}
+
 /* A shape for every state, so it reads without colour. */
 .mark {
   display: grid;
@@ -242,10 +288,21 @@ main::-webkit-scrollbar-thumb {
   background: var(--finished);
 }
 
-/* The idle ring, filled in: something is in it. */
+/* A full dot: there is something to read. */
 .finished .mark::before {
   border-radius: 50%;
   background: currentColor;
+}
+
+.holding .mark {
+  background: var(--holding);
+}
+
+/* An hourglass. */
+.holding .mark::before {
+  height: 15px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 100% 16%, 62% 50%, 100% 84%, 100% 100%, 0 100%, 0 84%, 38% 50%, 0 16%);
 }
 
 /* Only rows that need the person are solid blocks of colour. */
@@ -316,34 +373,6 @@ main::-webkit-scrollbar-thumb {
   content: "!";
 }
 
-.idle {
-  padding-block: 0;
-  background: none;
-  color: var(--quiet);
-}
-
-.idle .title {
-  font-weight: 400;
-}
-
-.idle .mark {
-  height: 28px;
-  color: inherit;
-}
-
-.idle .mark::before {
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid;
-  border-radius: 50%;
-}
-
-.idle-label {
-  grid-area: 1 / 3;
-  margin-left: 10px;
-  font-size: 12px;
-}
-
 /* Where the chat is: quiet, and in the same place on every row. */
 .kind {
   grid-area: 1 / 4;
@@ -395,6 +424,24 @@ main::-webkit-scrollbar-thumb {
   height: 11px;
   border: 1.5px solid;
   border-radius: 5px 5px 5px 0;
+  content: "";
+}
+
+/* A globe, and the only sign with a colour: this one does not run here. */
+.remote,
+.cloud {
+  color: var(--elsewhere);
+}
+
+.remote::before,
+.cloud::before {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid;
+  border-radius: 50%;
+  background:
+    linear-gradient(currentColor, currentColor) 50% / 100% 1.5px no-repeat,
+    radial-gradient(ellipse 3.5px 6px, transparent calc(100% - 1.5px), currentColor calc(100% - 1px) 100%, transparent 100%);
   content: "";
 }
 

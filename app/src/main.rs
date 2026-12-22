@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bounds;
+mod family;
 mod open;
 mod processes;
+mod remote;
 mod sessions;
 mod watch;
 
@@ -27,6 +29,8 @@ fn unit(scale: f64) -> f64 {
 struct Card {
     config: PathBuf,
     watch: Mutex<watch::Watch>,
+    remote: Mutex<remote::Remote>,
+    families: Mutex<family::Families>,
     bounds_file: PathBuf,
     saved: Mutex<Option<Rect>>,
     order_file: PathBuf,
@@ -39,7 +43,16 @@ impl Card {
         let mut watch = self.watch.lock().unwrap();
         watch.read_log();
         let mut listing = sessions::list_sessions(&self.config, now, sessions::pid_alive, |chat| watch.asks(chat), processes::started);
+        let mut families = self.families.lock().unwrap();
+        families.read();
+        let asleep = families.asleep(&listing.rows);
+        listing.rows.extend(asleep.iter().map(|record| sessions::asleep(&self.config, record, now)));
         watch.mark(&mut listing.rows, open::in_front);
+        let mut remote = self.remote.lock().unwrap();
+        remote.read();
+        listing.rows.extend(remote.rows(now));
+        families.link(&mut listing.rows);
+        sessions::settle(&mut listing.rows);
         listing.rows.sort_by_key(|row| row.status);
         sessions::arrange(&mut listing.rows, &self.order.lock().unwrap());
         listing
@@ -75,9 +88,10 @@ fn open_chat(card: State<Card>, id: &str) -> bool {
 
 #[tauri::command]
 fn reorder(card: State<Card>, ids: Vec<String>) {
+    let mut order = card.order.lock().unwrap();
+    *order = sessions::reordered(&order, ids);
     // Not saved, the order still holds until the card closes.
-    let _ = std::fs::write(&card.order_file, serde_json::to_vec(&ids).unwrap());
-    *card.order.lock().unwrap() = ids;
+    let _ = std::fs::write(&card.order_file, serde_json::to_vec(&*order).unwrap());
 }
 
 /// The corner grip in the page: macOS cannot start a resize from inside a window by itself.
@@ -119,6 +133,25 @@ fn app_log(home: &std::path::Path) -> PathBuf {
     folders.into_iter().map(|folder| folder.join("main.log")).max_by_key(changed).unwrap_or_default()
 }
 
+/// Folders the desktop app keeps its data in, again depending on how it was installed.
+fn app_data(home: &std::path::Path) -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return vec![home.join("Library/Application Support/Claude")];
+    }
+    let folder = |name| std::env::var_os(name).map(PathBuf::from);
+    let packaged = folder("LOCALAPPDATA").and_then(|dir| std::fs::read_dir(dir.join("Claude-Data")).ok());
+    let packaged = packaged.into_iter().flatten().flatten().map(|entry| entry.path());
+    packaged.chain(folder("APPDATA").map(|dir| dir.join("Claude"))).collect()
+}
+
+/// The name this computer goes by when its chats are followed from another one.
+fn machine(config: &std::path::Path) -> Option<String> {
+    // Beside the usual folder, inside any other.
+    let files = [config.join(".claude.json"), config.with_extension("json")];
+    let settings = files.iter().find_map(|file| serde_json::from_slice::<serde_json::Value>(&std::fs::read(file).ok()?).ok())?;
+    Some(settings["remoteControlMachineId"].as_str()?.to_string())
+}
+
 fn build(app: &tauri::App, folder: PathBuf) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Claude chats")
@@ -149,8 +182,11 @@ fn open_card(app: &tauri::App) -> tauri::Result<()> {
     let saved = std::fs::read(&bounds_file).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let order_file = data.join("order.json");
     let order = std::fs::read(&order_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let config = config_dir(&home);
     app.manage(Card {
-        config: config_dir(&home),
+        remote: Mutex::new(remote::Remote::new(app_data(&home), machine(&config))),
+        families: Mutex::new(family::Families::new(app_data(&home))),
+        config,
         watch: Mutex::new(watch::Watch::new(app_log(&home))),
         bounds_file,
         saved: Mutex::new(saved),

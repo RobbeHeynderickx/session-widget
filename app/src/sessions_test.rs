@@ -580,3 +580,106 @@ fn without_status_a_call_that_never_started_waits_for_approval() {
     assert_eq!(shown("mcp__x__send", None, None, quiet), working, "nothing shows whether this one runs");
     assert_eq!(shown("Bash", Some("local_a"), None, quiet), working, "the app's log is surer");
 }
+
+#[test]
+fn subchats_follow_the_chat_they_came_from() {
+    let mut idle = busy("p");
+    idle["status"] = json!("idle");
+    let records = [busy("a"), busy("b"), idle, busy("c1"), busy("c2"), busy("cc")];
+    let shown = |order: &[&str]| -> String {
+        let mut rows = config(&records).list().rows;
+        for (child, parent) in [("c1", "p"), ("c2", "p"), ("cc", "c1")] {
+            rows.iter_mut().find(|r| r.id == child).unwrap().parent = Some(parent.into());
+        }
+        arrange(&mut rows, &order.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+        rows.into_iter().map(|r| r.id).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(shown(&[]), "a b p c1 cc c2", "a working subchat takes its idle parent along");
+    assert_eq!(shown(&["b", "p", "a", "c2", "c1", "cc"]), "b p c2 c1 cc a");
+    assert_eq!(shown(&["c1", "a", "b", "p", "c2", "cc"]), "a b p c1 cc c2", "a subchat does not move its family");
+}
+
+#[test]
+fn chats_that_came_from_each_other_are_all_listed() {
+    let mut rows = config(&[busy("a"), busy("b")]).list().rows;
+    (rows[0].parent, rows[1].parent) = (Some("b".into()), Some("a".into()));
+    arrange(&mut rows, &[]);
+    assert_eq!(rows.len(), 2);
+}
+
+#[test]
+fn a_chat_without_a_process_still_shows_what_it_left_open() {
+    let c = config(&[]).log("a", &say("Shall I push it?"));
+    let row = asleep(&c.0, &json!({ "sessionId": "a", "hostSessionId": "local_a", "name": "T", "status": "idle" }), NOW);
+    assert_eq!((row.status, row.detail.as_str(), row.chat.as_deref()), (Status::Waiting, "Shall I push it?", Some("local_a")));
+}
+
+/// Rows of (id, status, parent), as "id:status:detail" after settling.
+fn settled(chats: &[(&str, Status, Option<&str>)], own: &[&str]) -> Vec<String> {
+    let records: Vec<_> = chats.iter().map(|(id, ..)| busy(id)).collect();
+    let mut rows = config(&records).list().rows;
+    for row in &mut rows {
+        let (id, status, parent) = chats.iter().find(|(id, ..)| *id == row.id).unwrap();
+        (row.title, row.status, row.detail) = (id.to_uppercase(), *status, String::new());
+        (row.parent, row.from) = (parent.map(String::from), parent.map(str::to_uppercase));
+        row.awaited = parent.is_some() && !own.contains(id);
+    }
+    settle(&mut rows);
+    let mut shown: Vec<_> = rows
+        .iter()
+        .map(|r| format!("{} {:?} {} <{}>{}", r.id, r.status, r.detail, r.parent.as_deref().unwrap_or(""), r.from.as_deref().unwrap_or("")))
+        .collect();
+    shown.sort();
+    shown
+}
+
+#[test]
+fn an_inactive_chat_is_not_listed() {
+    use Status::*;
+    let all = [("a", Idle, None), ("b", Working, None), ("c", Waiting, None), ("d", Finished, None)];
+    assert_eq!(settled(&all, &[]), ["b Working  <>", "c Waiting  <>", "d Finished  <>"]);
+    // The subchat still says where it came from.
+    assert_eq!(settled(&[("a", Idle, None), ("b", Finished, Some("a"))], &[]), ["b Finished  <>A"]);
+}
+
+#[test]
+fn a_chat_at_rest_waits_for_the_chats_it_started() {
+    use Status::*;
+    for at_rest in [Idle, Finished] {
+        for busy in [Working, Waiting] {
+            let shown = settled(&[("a", at_rest, None), ("b", busy, Some("a"))], &[]);
+            assert_eq!(shown, ["a Holding Waiting for B <>".to_string(), format!("b {busy:?}  <a>A")]);
+        }
+    }
+    let two = settled(&[("a", Idle, None), ("b", Working, Some("a")), ("c", Working, Some("a")), ("d", Finished, Some("a"))], &[]);
+    assert_eq!(two[0], "a Holding Waiting for 2 chats <>");
+    let chain = settled(&[("a", Idle, None), ("b", Idle, Some("a")), ("c", Working, Some("b"))], &[]);
+    assert_eq!(chain[..2], ["a Holding Waiting for B <>", "b Holding Waiting for C <a>A"]);
+    // What it does or asks itself says more.
+    assert_eq!(settled(&[("a", Working, None), ("b", Working, Some("a"))], &[])[0], "a Working  <>");
+    assert_eq!(settled(&[("a", Waiting, None), ("b", Working, Some("a"))], &[])[0], "a Waiting  <>");
+}
+
+#[test]
+fn a_chat_does_not_wait_for_a_copy_the_person_made_nor_for_itself() {
+    use Status::*;
+    assert_eq!(settled(&[("a", Idle, None), ("b", Working, Some("a"))], &["b"]), ["b Working  <>A"]);
+    assert_eq!(settled(&[("a", Idle, Some("b")), ("b", Idle, Some("a"))], &[]), [""; 0]);
+}
+
+#[test]
+fn a_hidden_chat_keeps_its_place_when_the_others_are_moved() {
+    let put = |old: &[&str], ids: &[&str]| {
+        let own = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        reordered(&own(old), own(ids)).join(" ")
+    };
+    assert_eq!(put(&[], &["a", "b"]), "a b");
+    assert_eq!(put(&["h", "a", "i", "j", "b"], &["b", "a"]), "h b a i j");
+    assert_eq!(put(&["a", "b"], &["b", "new", "a"]), "b new a");
+}
+
+#[test]
+fn a_chat_with_a_command_still_running_is_active() {
+    assert_eq!(need("shell", "", &say("Started it.")).0, Status::Working);
+    assert_eq!(need("shell", "", &say("Started it.\n\nShall I push it?")).0, Status::Waiting);
+}
