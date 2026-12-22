@@ -1,8 +1,10 @@
 # Session Widget
 
-A small floating card that stays above your other windows and lists every active Claude Code
-chat, with one line on what each is doing: on this computer, on your other computers and in the
-cloud. Open it from any Claude Code session with `/widget`.
+**See which of your Claude Code sessions needs you, without switching windows.**
+
+A small floating card for Windows and macOS that stays above your other windows and lists every
+active Claude Code chat, with one line on what each is doing: on this computer, on your other
+computers and in the cloud. Open it from any Claude Code session with `/widget`.
 
 <img src="docs/card.png" width="300" alt="The card listing chats, some with subchats under them" />
 
