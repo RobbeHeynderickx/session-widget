@@ -29,9 +29,9 @@ fn open_link(url: &str) -> bool {
     result as usize > 32
 }
 
-/// Is the window this session is in the one the person is looking at?
+/// Is the window this session is in the one the person is looking at? Nothing, when it cannot be told.
 #[cfg(windows)]
-pub fn in_front(pid: u32) -> bool {
+pub fn in_front(pid: u32) -> Option<bool> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let owner = |window| {
         let mut pid = 0;
@@ -41,11 +41,11 @@ pub fn in_front(pid: u32) -> bool {
     };
     // SAFETY: no arguments; the result may be null, which matches no window below.
     let front = unsafe { GetForegroundWindow() };
-    match console_window(pid) {
+    Some(match console_window(pid) {
         Some(window) => window == front,
         // A program can have several windows; any of them will do.
         None => ancestor_window(pid).is_some_and(|window| owner(window) == owner(front)),
-    }
+    })
 }
 
 #[cfg(windows)]
@@ -121,13 +121,13 @@ fn ancestor_window(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn open_link(url: &str) -> bool {
     std::process::Command::new("open").arg(url).status().is_ok_and(|s| s.success())
 }
 
 /// Brings the app forward, not the tab: macOS asks the person's permission for that.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn show_window(pid: u32) -> bool {
     let open = |app: String| std::process::Command::new("open").args(["-a", &app]).status();
     app_around(pid).is_some_and(|app| open(app).is_ok_and(|s| s.success()))
@@ -135,28 +135,121 @@ fn show_window(pid: u32) -> bool {
 
 /// Is the app this session is in the one the person is looking at?
 #[cfg(target_os = "macos")]
-pub fn in_front(pid: u32) -> bool {
+pub fn in_front(pid: u32) -> Option<bool> {
     let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
     let path = front.and_then(|app| app.bundleURL()).and_then(|url| url.path());
-    path.is_some_and(|path| app_around(pid) == Some(path.to_string()))
+    Some(path.is_some_and(|path| app_around(pid) == Some(path.to_string())))
 }
 
+#[cfg(target_os = "macos")]
+fn app_around(pid: u32) -> Option<String> {
+    around(pid).find_map(|(_, exe)| app_bundle(&exe).map(String::from))
+}
+
+/// This program, the one that started it, and so on: their ids and what they run.
 #[cfg(not(windows))]
-fn app_around(mut pid: u32) -> Option<String> {
-    for _ in 0..32 {
+fn around(pid: u32) -> impl Iterator<Item = (u32, String)> {
+    let mut next = Some(pid);
+    let programs = std::iter::from_fn(move || {
+        let pid = next?;
         let out = std::process::Command::new("ps").args(["-o", "ppid=,comm=", "-p", &pid.to_string()]).output().ok()?;
         let line = String::from_utf8_lossy(&out.stdout);
         let (parent, exe) = line.trim().split_once(' ')?;
-        if let Some(app) = app_bundle(exe.trim()) {
-            return Some(app.into());
-        }
-        pid = parent.parse().ok()?;
+        next = parent.parse().ok();
+        Some((pid, exe.trim().to_string()))
+    });
+    programs.take(32)
+}
+
+// shortcut: a link no app takes goes unnoticed; only the desktop app's own chats have one.
+#[cfg(target_os = "linux")]
+fn open_link(url: &str) -> bool {
+    // The app must not start with the card's own display choice: see main.rs.
+    let Ok(mut opener) = std::process::Command::new("xdg-open").arg(url).env_remove("GDK_BACKEND").spawn() else { return false };
+    // It can stay for as long as the app it opened.
+    std::thread::spawn(move || opener.wait());
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn show_window(pid: u32) -> bool {
+    x11::Screen::open().is_some_and(|screen| screen.window_around(pid).is_some_and(|window| screen.show(window).is_some()))
+}
+
+/// Is the window this session is in the one the person is looking at? Nothing, when it cannot be told.
+#[cfg(target_os = "linux")]
+pub fn in_front(pid: u32) -> Option<bool> {
+    let screen = x11::Screen::open()?;
+    let window = screen.window_around(pid)?;
+    Some(screen.owner(window) == screen.owner(screen.front()?))
+}
+
+/// Other programs' windows, as the window manager lists them (its rules: the EWMH standard).
+// shortcut: Wayland keeps its windows secret, so there only programs that go through X11 are found; use its portal once it has one for this.
+#[cfg(target_os = "linux")]
+mod x11 {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
+
+    pub struct Screen {
+        pub connection: RustConnection,
+        pub root: Window,
     }
-    None
+
+    impl Screen {
+        pub fn open() -> Option<Self> {
+            let (connection, screen) = x11rb::connect(None).ok()?;
+            let root = connection.setup().roots.get(screen)?.root;
+            Some(Self { connection, root })
+        }
+
+        pub fn atom(&self, name: &str) -> Option<u32> {
+            Some(self.connection.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom)
+        }
+
+        /// Empty for a window that is gone by now.
+        fn numbers(&self, window: Window, name: &str) -> Vec<u32> {
+            let read = || {
+                let property = self.connection.get_property(false, window, self.atom(name)?, AtomEnum::ANY, 0, 4096);
+                Some(property.ok()?.reply().ok()?.value32()?.collect())
+            };
+            read().unwrap_or_default()
+        }
+
+        pub fn front(&self) -> Option<Window> {
+            self.numbers(self.root, "_NET_ACTIVE_WINDOW").first().copied()
+        }
+
+        pub fn owner(&self, window: Window) -> Option<u32> {
+            self.numbers(window, "_NET_WM_PID").first().copied()
+        }
+
+        /// The nearest program around this one that has a window; any of its windows will do.
+        pub fn window_around(&self, pid: u32) -> Option<Window> {
+            // The desktop starts most programs, and it and its panels are windows too.
+            let desktop = ["_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DOCK"].map(|kind| self.atom(kind));
+            let windows = self.numbers(self.root, "_NET_CLIENT_LIST").into_iter();
+            let windows: Vec<_> = windows
+                .filter(|window| !self.numbers(*window, "_NET_WM_WINDOW_TYPE").iter().any(|kind| desktop.contains(&Some(*kind))))
+                .filter_map(|window| Some((self.owner(window)?, window)))
+                .collect();
+            super::around(pid).find_map(|(pid, _)| windows.iter().find(|(owner, _)| *owner == pid).map(|(_, window)| *window))
+        }
+
+        pub fn show(&self, window: Window) -> Option<()> {
+            // 2: a person asked for it, so the window manager does not hold it back.
+            let ask = ClientMessageEvent::new(32, window, self.atom("_NET_ACTIVE_WINDOW")?, [2, 0, 0, 0, 0]);
+            let to = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            self.connection.send_event(false, self.root, to, ask).ok()?.check().ok()?;
+            self.connection.sync().ok()
+        }
+    }
 }
 
 /// The app a program belongs to, leaving out the Claude Code that the desktop app keeps for itself.
-#[cfg(any(test, not(windows)))]
+#[cfg(any(test, target_os = "macos"))]
 fn app_bundle(exe: &str) -> Option<&str> {
     let app = &exe[..exe.find(".app/")? + 4];
     (!app.contains("/Application Support/")).then_some(app)
@@ -193,5 +286,44 @@ mod tests {
             assert_eq!(link(bad), None, "{bad}");
         }
         assert!(!open(0, Some("other_1")), "a chat without a process has no window");
+    }
+
+    /// Plays the window manager on an empty screen: `xvfb-run cargo test`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_terminals_window_is_found_through_the_programs_around_a_session() {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, CreateWindowAux, PropMode, WindowClass};
+        use x11rb::wrapper::ConnectionExt as _;
+        let Some(screen) = x11::Screen::open().filter(|screen| screen.front().is_none()) else {
+            return eprintln!("skipped: this needs an empty X11 screen");
+        };
+        let x = &screen.connection;
+        let set = |window, name, kind: AtomEnum, value: &[u32]| {
+            x.change_property32(PropMode::REPLACE, window, screen.atom(name).unwrap(), kind, value).unwrap().check().unwrap();
+        };
+        let window = |owner: u32, kind: &str| {
+            let id = x.generate_id().unwrap();
+            x.create_window(0, id, screen.root, 0, 0, 9, 9, 0, WindowClass::INPUT_OUTPUT, 0, &CreateWindowAux::new()).unwrap();
+            set(id, "_NET_WM_PID", AtomEnum::CARDINAL, &[owner]);
+            set(id, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM, &[screen.atom(kind).unwrap()]);
+            id
+        };
+        let me = std::process::id();
+        let mut session = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let panel = window(me, "_NET_WM_WINDOW_TYPE_DOCK");
+        let other = window(1, "_NET_WM_WINDOW_TYPE_NORMAL");
+        set(screen.root, "_NET_CLIENT_LIST", AtomEnum::WINDOW, &[panel]);
+        set(screen.root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW, &[other]);
+        assert_eq!(in_front(session.id()), None, "a panel is no terminal");
+        let terminal = window(me, "_NET_WM_WINDOW_TYPE_NORMAL");
+        set(screen.root, "_NET_CLIENT_LIST", AtomEnum::WINDOW, &[panel, other, terminal]);
+        assert_eq!(screen.window_around(session.id()), Some(terminal));
+        assert_eq!(in_front(session.id()), Some(false));
+        set(screen.root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW, &[terminal]);
+        assert_eq!(in_front(session.id()), Some(true));
+        assert!(open(session.id(), None));
+        session.kill().unwrap();
+        session.wait().unwrap();
     }
 }

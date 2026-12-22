@@ -53,10 +53,33 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: 'macos-${{ matrix.runner }}', path: dist }
 
+  linux:
+    # The oldest Ubuntu the app must run on: what a newer one builds does not start there.
+    # shortcut: GitHub plans to drop this runner in April 2027; build in an ubuntu:22.04 container from then on.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: 'app -> ../target' }
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb
+      - run: xvfb-run -a cargo test --locked
+        working-directory: app
+      - run: sh launcher/launch.test.sh
+      - run: cargo build --release --locked --features tauri/custom-protocol
+        working-directory: app
+      - name: The card opens, stays open, and its page works
+        # The app notes the card's place when the page first asks for the chats, so that file shows the page runs.
+        run: |
+          dbus-run-session -- xvfb-run -a sh -c 'target/release/session-widget & sleep 15; kill $!'
+          cat ~/.session-widget/bounds.json
+      - run: mkdir dist && cp target/release/session-widget dist/session-widget-linux-x64
+      - uses: actions/upload-artifact@v7
+        with: { name: linux, path: dist }
+
   release:
-    # Goes ahead when Windows built and nobody cancelled the run, even if one Mac runner never showed up.
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' }}
-    needs: [windows, macos]
+    # Goes ahead when Windows and Linux built and nobody cancelled the run, even if one Mac runner never showed up.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.linux.result == 'success' }}
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -64,7 +87,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { path: parts }
       - run: |
-          mkdir dist && cp parts/windows/* dist/
+          mkdir dist && cp parts/windows/* parts/linux/* dist/
           zip=$(ls parts/macos-*/session-widget-macos-universal.zip 2>/dev/null | head -n 1)
           [ -n "$zip" ] || { echo "No Mac build came through."; exit 1; }
           cp "$zip" dist/

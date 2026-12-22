@@ -45,14 +45,15 @@ fn row(chat: Option<&str>, status: Status) -> Row {
 }
 
 /// Reads the log and shows this one row, with or without its window in front.
-fn shown(watch: &mut Watch, chat: Option<&str>, status: Status, in_front: bool) -> Status {
+fn shown(watch: &mut Watch, chat: Option<&str>, status: Status, in_front: impl Into<Option<bool>>) -> Status {
+    let in_front = in_front.into();
     watch.read_log();
     let mut rows = [row(chat, status)];
-    watch.mark(&mut rows, |pid| pid == 7 && in_front);
+    watch.mark(&mut rows, |pid| if pid == 7 { in_front } else { Some(false) });
     rows[0].status
 }
 
-fn desktop(watch: &mut Watch, in_front: bool) -> Status {
+fn desktop(watch: &mut Watch, in_front: impl Into<Option<bool>>) -> Status {
     shown(watch, Some("local_a"), Status::Idle, in_front)
 }
 
@@ -99,6 +100,17 @@ fn a_terminal_chat_is_finished_from_the_moment_the_card_sees_it_stop() {
     assert_eq!(shown(&mut watch, None, Status::Idle, false), Status::Finished);
     assert_eq!(shown(&mut watch, None, Status::Idle, true), Status::Idle);
     assert_eq!(shown(&mut watch, None, Status::Idle, false), Status::Idle);
+}
+
+#[test]
+fn where_the_window_in_front_is_a_secret_a_click_on_the_card_counts() {
+    let log = Log::new(&[OPEN_A, ENDED_A]);
+    assert_eq!(desktop(&mut log.watch(), None), Status::Idle, "the app has this chat open");
+    let mut watch = Watch::new(PathBuf::new());
+    shown(&mut watch, None, Status::Working, None);
+    assert_eq!(shown(&mut watch, None, Status::Idle, None), Status::Finished);
+    watch.clicked("s");
+    assert_eq!(shown(&mut watch, None, Status::Idle, None), Status::Idle);
 }
 
 #[test]

@@ -2,16 +2,25 @@
 
 **See which of your Claude Code sessions needs you, without switching windows.**
 
-A small floating card for Windows and macOS that stays above your other windows and lists every
-active Claude Code chat, with one line on what each is doing: on this computer, on your other
+A small floating card for Windows, macOS and Linux that stays above your other windows and lists
+every active Claude Code chat, with one line on what each is doing: on this computer, on your other
 computers and in the cloud. Open it from any Claude Code session with `/widget`.
 
 <img src="docs/card.png" width="300" alt="The card listing chats, some with subchats under them" />
 
 ## Install
 
-You need Windows 10 or 11 (64-bit), or macOS 11 or newer, and a recent Claude Code:
+You need Windows 10 or 11 (64-bit), macOS 11 or newer, or Linux with a desktop, and a recent Claude Code:
 2.1.354 works, 2.1.234 and older are too old. `claude --version` shows yours.
+
+On Linux that means a 64-bit Intel or AMD computer with Ubuntu 22.04, Debian 12, or another system at least that new,
+and WebKitGTK 4.1. Many desktops have it already; if not, `/widget` says so. To install it:
+
+| System | Command |
+| --- | --- |
+| Ubuntu, Debian | `sudo apt install libwebkit2gtk-4.1-0` |
+| Fedora | `sudo dnf install webkit2gtk4.1` |
+| Arch | `sudo pacman -S webkit2gtk-4.1` |
 
 In a terminal session of Claude Code:
 
@@ -91,6 +100,10 @@ card says it can't read the session data. The link that opens a chat in the desk
 - The desktop app's dialogs inside a tool count as waiting for you too.
 - For a terminal the card only knows that its window was in front, not which tab, and only notices sessions that finish while the card is open.
 - It cannot cover a game in exclusive full-screen.
+- On Linux with Wayland, now the usual kind of desktop, apps cannot see each other's windows. Clicking a chat in a terminal then
+  brings no window forward, and a finished one keeps its mark until you click it on the card. The card itself goes
+  through X11 (XWayland), because Wayland lets no app stay on top; a desktop without that can put it behind other windows.
+- There is no version for Linux on ARM.
 - The app is not signed by a registered publisher.
 
 ## Remove
@@ -108,11 +121,13 @@ Does the card open, and stay open after its session is closed?
 | Windows, terminal | | not checked yet |
 | macOS, desktop app Code tab | | not checked yet |
 | macOS, terminal | | not checked yet |
+| Linux, desktop app Code tab | | not checked yet |
+| Linux, terminal | | not checked yet |
 
 ## Build it yourself
 
 With [Rust](https://rustup.rs) installed: `cargo test` and
-`cargo build --release --features tauri/custom-protocol` in `app/`.
+`cargo build --release --features tauri/custom-protocol` in `app/`. On Linux, first `sudo apt install libwebkit2gtk-4.1-dev`.
 
 ## License
 

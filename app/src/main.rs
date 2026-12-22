@@ -133,7 +133,9 @@ fn put_back(card: State<Card>, id: &str) {
 /// False when there is no window to show.
 #[tauri::command]
 fn open_chat(card: State<Card>, id: &str) -> bool {
-    card.sessions().rows.iter().find(|row| row.id == id).is_some_and(|row| open::open(row.pid, row.chat.as_deref()))
+    let rows = card.sessions().rows;
+    card.watch.lock().unwrap().clicked(id);
+    rows.iter().find(|row| row.id == id).is_some_and(|row| open::open(row.pid, row.chat.as_deref()))
 }
 
 #[tauri::command]
@@ -179,9 +181,11 @@ fn config_dir(home: &std::path::Path) -> PathBuf {
 }
 
 /// The desktop app's own log. Where it is depends on how the app was installed: the one in use is the newest.
-fn app_log(home: &std::path::Path) -> PathBuf {
+fn app_log(home: &std::path::Path, settings: &std::path::Path) -> PathBuf {
     let folders = if cfg!(target_os = "macos") {
         vec![home.join("Library/Logs/Claude")]
+    } else if cfg!(target_os = "linux") {
+        vec![settings.join("Claude/logs")]
     } else {
         let folder = |name, logs| std::env::var_os(name).map(|dir| PathBuf::from(dir).join(logs));
         [folder("LOCALAPPDATA", "Claude/Logs"), folder("APPDATA", "Claude/logs")].into_iter().flatten().collect()
@@ -191,9 +195,10 @@ fn app_log(home: &std::path::Path) -> PathBuf {
 }
 
 /// Folders the desktop app keeps its data in, again depending on how it was installed.
-fn app_data(home: &std::path::Path) -> Vec<PathBuf> {
-    if cfg!(target_os = "macos") {
-        return vec![home.join("Library/Application Support/Claude")];
+/// `settings` is where the system has apps put theirs.
+fn app_data(settings: &std::path::Path) -> Vec<PathBuf> {
+    if cfg!(not(windows)) {
+        return vec![settings.join("Claude")];
     }
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
     let packaged = folder("LOCALAPPDATA").and_then(|dir| std::fs::read_dir(dir.join("Claude-Data")).ok());
@@ -239,6 +244,7 @@ fn kept<T: serde::de::DeserializeOwned>(file: &std::path::Path) -> Option<T> {
 
 fn open_card(app: &tauri::App) -> tauri::Result<()> {
     let home = app.path().home_dir()?;
+    let settings = app.path().config_dir()?;
     let data = home.join(".session-widget");
     std::fs::create_dir_all(&data)?;
     let bounds_file = data.join("bounds.json");
@@ -251,10 +257,10 @@ fn open_card(app: &tauri::App) -> tauri::Result<()> {
     let removed = kept(&removed_file).unwrap_or_default();
     let config = config_dir(&home);
     app.manage(Card {
-        remote: Mutex::new(remote::Remote::new(app_data(&home), machine(&config))),
-        families: Mutex::new(family::Families::new(app_data(&home))),
+        remote: Mutex::new(remote::Remote::new(app_data(&settings), machine(&config))),
+        families: Mutex::new(family::Families::new(app_data(&settings))),
         config,
-        watch: Mutex::new(watch::Watch::new(app_log(&home))),
+        watch: Mutex::new(watch::Watch::new(app_log(&home, &settings))),
         bounds_file,
         saved: Mutex::new(saved),
         order_file,
@@ -277,7 +283,8 @@ fn open_card(app: &tauri::App) -> tauri::Result<()> {
             .divided_by(unit(m.scale_factor()))
     };
     let areas: Vec<Rect> = window.available_monitors()?.iter().map(area).collect();
-    if let Some(primary) = window.primary_monitor()? {
+    // Linux need not have a first screen.
+    if let Some(primary) = window.primary_monitor()?.or(window.available_monitors()?.into_iter().next()) {
         let scale = primary.scale_factor();
         let px = |logical: f64| (logical * scale / unit(scale)).round() as u32;
         let area = area(&primary);
@@ -316,6 +323,14 @@ fn float_above_everything(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 fn main() {
+    // Before anything else runs: both are read when the first window is made.
+    #[cfg(target_os = "linux")]
+    {
+        // Wayland lets no window stay on top or pick its own place. Through X11, which Wayland desktops also offer, it can.
+        std::env::set_var("GDK_BACKEND", "x11,wayland");
+        // The faster way of drawing leaves the card empty on some graphics cards, NVIDIA's most of all.
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     tauri::Builder::default()
         // First, so a second start stops before it opens anything.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {

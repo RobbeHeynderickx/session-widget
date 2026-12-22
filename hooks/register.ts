@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 
 type File = { url: string; sha256: string; size: number }
-type Release = { version: string; windows: File; macos: File }
+type Release = { version: string; windows: File; macos: File; linux: File }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -13,8 +13,9 @@ export const register: Register = on => {
   for (const command of ['widget', 'widget-add']) on('command.run', { command }, async $ => {
     try {
       const release: Release = JSON.parse(await $.fs.read(`${$.plugin.root}/launcher/release.json`))
-      const isWindows = (await $.env.get('OS')) === 'Windows_NT'
-      const { url, sha256, size } = isWindows ? release.windows : release.macos
+      const { sysname } = await $.session.machine()
+      const isWindows = sysname === 'Windows_NT'
+      const { url, sha256, size } = isWindows ? release.windows : sysname === 'Darwin' ? release.macos : release.linux
       const config = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? ''
       const script = isWindows
         ? ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/launcher/launch.ps1`,

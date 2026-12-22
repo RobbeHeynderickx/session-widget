@@ -88,8 +88,13 @@ impl Watch {
         }
     }
 
+    /// Whoever clicks a chat on the card goes to look at it, also where no window can be seen to come forward.
+    pub fn clicked(&mut self, id: &str) {
+        self.unseen.remove(id);
+    }
+
     /// Marks the chats at rest that the person has not seen since they finished.
-    pub fn mark(&mut self, rows: &mut [Row], in_front: impl Fn(u32) -> bool) {
+    pub fn mark(&mut self, rows: &mut [Row], in_front: impl Fn(u32) -> Option<bool>) {
         for row in rows {
             let logged = row.chat.as_ref().filter(|_| self.read.is_some());
             let key = logged.unwrap_or(&row.id);
@@ -104,7 +109,9 @@ impl Watch {
             if !self.unseen.contains(key) {
                 continue;
             }
-            if logged.is_none_or(|chat| self.open.as_ref() == Some(chat)) && in_front(row.pid) {
+            // Where no one can say what is in front, the app's log says at least which chat is open.
+            let seen = || in_front(row.pid).unwrap_or(logged.is_some());
+            if logged.is_none_or(|chat| self.open.as_ref() == Some(chat)) && seen() {
                 self.unseen.remove(key);
             } else {
                 row.status = Status::Finished;

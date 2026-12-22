@@ -1,5 +1,5 @@
 //! Where the card opens: the remembered spot if a screen still shows it.
-//! Physical pixels on Windows; points on macOS, where screens of different scale share no pixel grid.
+//! Physical pixels on Windows and Linux; points on macOS, where screens of different scale share no pixel grid.
 
 use serde::{Deserialize, Serialize};
 
