@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Claude chats</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="renderer.js" defer></script>
+  </head>
+  <body>
+    <header data-tauri-drag-region>
+      <h1>Claude chats</h1>
+      <p id="headline"></p>
+      <button id="close" type="button" aria-label="Close">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1 1 8 8m0-8-8 8" /></svg>
+      </button>
+    </header>
+    <main id="list"></main>
+    <svg id="grip" viewBox="0 0 28 28" aria-hidden="true"><path d="M23.5 7.5a16.5 16.5 0 0 1-16 16" /></svg>
+  </body>
+</html>

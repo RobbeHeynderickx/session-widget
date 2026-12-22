@@ -1,0 +1,38 @@
+import type { Register } from 'claude-code'
+
+type File = { url: string; sha256: string; size: number }
+type Release = { version: string; windows: File; macos: File }
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'widget', description: 'Open the floating list of running Claude sessions' })
+    return next(e)
+  })
+
+  on('command.run', { command: 'widget' }, async $ => {
+    try {
+      const release: Release = JSON.parse(await $.fs.read(`${$.plugin.root}/launcher/release.json`))
+      const isWindows = (await $.env.get('OS')) === 'Windows_NT'
+      const { url, sha256, size } = isWindows ? release.windows : release.macos
+      const config = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? ''
+      const command = isWindows
+        ? ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/launcher/launch.ps1`,
+            '-Url', url, '-Sha256', sha256, '-Version', release.version, ...(config ? ['-ConfigDir', config] : [])]
+        : ['/bin/sh', `${$.plugin.root}/launcher/launch.sh`, url, sha256, release.version, config]
+
+      const run = async (...more: string[]) => {
+        const { stdout, stderr } = await $.process.run([...command, ...more], { timeoutMs: 600_000 })
+        const answer = stdout.trim().split('\n').at(-1)
+        if (!answer) throw new Error(stderr.trim() || 'the launch script gave no answer.')
+        return JSON.parse(answer)
+      }
+
+      if (!(await run(isWindows ? '-Status' : 'status')).installed) {
+        await $.ui.toast(`Downloading the widget (one time, about ${Math.ceil(size / 1e6)} MB)…`, { timeoutMs: 15_000 })
+      }
+      return { text: (await run()).text }
+    } catch (error) {
+      return { text: `Widget could not be opened: ${error instanceof Error ? error.message : String(error)}` }
+    }
+  })
+}

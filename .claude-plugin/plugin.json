@@ -1,0 +1,8 @@
+{
+  "name": "session-widget",
+  "version": "0.1.0",
+  "description": "A small floating card that lists your running Claude Code sessions and what each is doing",
+  "author": { "name": "RobbeHeynderickx" },
+  "license": "MIT",
+  "repository": "https://github.com/RobbeHeynderickx/session-widget"
+}

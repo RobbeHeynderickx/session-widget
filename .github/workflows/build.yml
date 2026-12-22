@@ -1,0 +1,61 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: 'app -> ../target' }
+      - run: cargo test --locked
+        working-directory: app
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File launcher\launch.test.ps1
+      - run: cargo build --release --locked --features tauri/custom-protocol
+        working-directory: app
+      - run: mkdir dist && cp target/release/session-widget.exe dist/session-widget-windows-x64.exe
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: dist }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: 'app -> ../target' }
+      - run: cargo test --locked
+        working-directory: app
+      - run: sh launcher/launch.test.sh
+      - run: npx -y @tauri-apps/cli@2 build --bundles app --target universal-apple-darwin -- --locked
+        working-directory: app
+      - run: |
+          app="target/universal-apple-darwin/release/bundle/macos/Session Widget.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir dist && ditto -c -k --keepParent "$app" dist/session-widget-macos-universal.zip
+      - uses: actions/upload-artifact@v7
+        with: { name: macos, path: dist }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "The widget app. The plugin downloads the right file by itself."
+        env:
+          GH_TOKEN: ${{ github.token }}

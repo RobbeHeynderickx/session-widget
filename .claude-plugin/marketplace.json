@@ -1,0 +1,6 @@
+{
+  "name": "session-widget",
+  "description": "The Session Widget plugin",
+  "owner": { "name": "RobbeHeynderickx" },
+  "plugins": [{ "name": "session-widget", "source": "./" }]
+}

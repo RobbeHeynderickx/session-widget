@@ -1,0 +1,388 @@
+:root {
+  color-scheme: light dark;
+  --shell: #e6e7ec;
+  --ring: #0000001f;
+  --tile: #fbfbfd;
+  --ink: #15161b;
+  --quiet: #5a5d69;
+  --hover: #d5d7df;
+  --working: #a897ff;
+  --waiting: #ff9a4a;
+  --approval: #ffd54a;
+  --error: #ff7f87;
+  --on-colour: #1a1420;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shell: #17181d;
+    --ring: #ffffff24;
+    --tile: #25272f;
+    --ink: #f3f4f8;
+    --quiet: #a3a7b5;
+    --hover: #343742;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+/* An image, though invisible: without one the body's colour would fill the see-through corners. */
+html {
+  background: linear-gradient(transparent, transparent);
+}
+
+/* The window itself is transparent: this is the card's real, round edge. */
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--ring);
+  border-radius: 22px;
+  background: var(--shell);
+  background-clip: padding-box;
+  color: var(--ink);
+  font: 13px/18px "Segoe UI Variable Text", system-ui, sans-serif;
+  cursor: default;
+  user-select: none;
+}
+
+header {
+  position: relative;
+  flex: none;
+  padding: 13px 48px 9px 17px;
+}
+
+/* Presses on the text land on the header, which drags the window. */
+h1,
+#headline {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+h1 {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--quiet);
+}
+
+/* A big number with a small unit answers "does anything need me?" at a glance. */
+#headline {
+  font-size: 14px;
+  line-height: 34px;
+  color: var(--quiet);
+}
+
+#headline:empty {
+  display: none;
+}
+
+.count {
+  margin-right: 5px;
+  font: 600 30px/34px "Segoe UI Variable Display", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+#close {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--quiet);
+}
+
+#close svg {
+  width: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+#close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 8px;
+  overflow-y: auto;
+}
+
+/* The standard properties cannot drop the arrows Windows draws. */
+main::-webkit-scrollbar {
+  width: 8px;
+}
+
+main::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 4px;
+  background: var(--quiet) padding-box;
+}
+
+.rows {
+  display: grid;
+  gap: 5px;
+  padding: 0 8px;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 12px 8px 8px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--tile);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:focus-visible {
+  outline-color: currentColor;
+}
+
+.row:hover {
+  box-shadow: inset 0 0 0 1.5px var(--ring);
+}
+
+.row.dragging {
+  box-shadow: 0 0 0 2px var(--ink);
+  cursor: grabbing;
+}
+
+.title,
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.title:last-child {
+  grid-column: 2 / -1;
+}
+
+.detail {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--quiet);
+}
+
+/* A shape for every state, so it reads without colour. */
+.mark {
+  display: grid;
+  grid-row: span 2;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--on-colour);
+}
+
+.single .mark {
+  grid-row: auto;
+}
+
+.mark::before {
+  width: 12px;
+  height: 12px;
+  content: "";
+}
+
+.working .mark {
+  background: var(--working);
+}
+
+.working .mark::before {
+  border-radius: 1px;
+  background:
+    linear-gradient(currentColor, currentColor) 0 100% / 3px 6px,
+    linear-gradient(currentColor, currentColor) 50% 100% / 3px 12px,
+    linear-gradient(currentColor, currentColor) 100% 100% / 3px 9px;
+  background-repeat: no-repeat;
+}
+
+/* Only rows that need the person are solid blocks of colour. */
+.waiting {
+  background: var(--waiting);
+  color: var(--on-colour);
+}
+
+.waiting .detail {
+  color: inherit;
+}
+
+.waiting .mark {
+  background: #ffffff59;
+}
+
+.waiting .mark::before {
+  border: 1.5px solid;
+  border-radius: 50%;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+.question .mark::before,
+.error .mark::before {
+  width: auto;
+  height: auto;
+  border: 0;
+  background: none;
+  font: 700 19px/1 "Segoe UI Variable Display", system-ui, sans-serif;
+}
+
+.question .mark::before {
+  content: "?";
+}
+
+.approval,
+.plan {
+  background: var(--approval);
+}
+
+.approval .mark::before {
+  width: 7px;
+  height: 13px;
+  margin-top: -4px;
+  border: solid;
+  border-width: 0 2.5px 2.5px 0;
+  border-radius: 0;
+  background: none;
+  transform: rotate(45deg);
+}
+
+.plan .mark::before {
+  width: 14px;
+  border: 0;
+  border-radius: 1px;
+  background:
+    linear-gradient(currentColor, currentColor) 0 0 / 14px 2px,
+    linear-gradient(currentColor, currentColor) 0 50% / 14px 2px,
+    linear-gradient(currentColor, currentColor) 0 100% / 8px 2px;
+  background-repeat: no-repeat;
+}
+
+.error {
+  background: var(--error);
+}
+
+.error .mark::before {
+  content: "!";
+}
+
+.idle {
+  padding-block: 0;
+  background: none;
+  color: var(--quiet);
+}
+
+.idle .title {
+  font-weight: 400;
+}
+
+.idle .mark {
+  height: 28px;
+  color: inherit;
+}
+
+.idle .mark::before {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid;
+  border-radius: 50%;
+}
+
+.idle-label {
+  font-size: 12px;
+}
+
+.note {
+  margin: 0 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--tile);
+  color: var(--quiet);
+}
+
+/* Follows the round corner, where a hand looks for it; the target is bigger than the line. */
+#grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: var(--quiet);
+  stroke-width: 2;
+  stroke-linecap: round;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0.6;
+}
+
+#grip:hover,
+#grip:active {
+  stroke: var(--ink);
+  opacity: 1;
+}
+
+/* Made small, the card gives its height to the sessions. */
+@media (max-height: 190px) {
+  header:has(.count) h1 {
+    display: none;
+  }
+
+  h1 {
+    line-height: 30px;
+  }
+
+  header {
+    min-height: 40px;
+    padding-block: 7px 3px;
+  }
+
+  #headline,
+  .count {
+    font-size: 14px;
+    line-height: 30px;
+  }
+
+  #close {
+    top: 7px;
+  }
+}
