@@ -10,6 +10,7 @@
   --waiting: #ff9a4a;
   --approval: #ffd54a;
   --error: #ff7f87;
+  --finished: #5fd38d;
   --on-colour: #1a1420;
 }
 
@@ -154,8 +155,7 @@ main::-webkit-scrollbar-thumb {
 
 .row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  column-gap: 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   width: 100%;
   padding: 8px 12px 8px 8px;
@@ -210,6 +210,7 @@ main::-webkit-scrollbar-thumb {
   place-items: center;
   width: 32px;
   height: 32px;
+  margin-right: 10px;
   border-radius: 10px;
   color: var(--on-colour);
 }
@@ -235,6 +236,16 @@ main::-webkit-scrollbar-thumb {
     linear-gradient(currentColor, currentColor) 50% 100% / 3px 12px,
     linear-gradient(currentColor, currentColor) 100% 100% / 3px 9px;
   background-repeat: no-repeat;
+}
+
+.finished .mark {
+  background: var(--finished);
+}
+
+/* The idle ring, filled in: something is in it. */
+.finished .mark::before {
+  border-radius: 50%;
+  background: currentColor;
 }
 
 /* Only rows that need the person are solid blocks of colour. */
@@ -328,7 +339,63 @@ main::-webkit-scrollbar-thumb {
 }
 
 .idle-label {
+  grid-area: 1 / 3;
+  margin-left: 10px;
   font-size: 12px;
+}
+
+/* Where the chat is: quiet, and in the same place on every row. */
+.kind {
+  grid-area: 1 / 4;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 15px;
+  margin-left: 10px;
+  color: var(--quiet);
+  font: 700 10px/1 "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+  letter-spacing: -0.06em;
+}
+
+.waiting .kind {
+  color: inherit;
+}
+
+.code::before {
+  content: "</>";
+}
+
+/* A little window with a prompt in it. */
+.terminal {
+  border-radius: 4px;
+  background: currentColor;
+}
+
+.terminal::before {
+  color: var(--tile);
+  content: ">_";
+}
+
+.waiting .terminal::before {
+  color: var(--waiting);
+}
+
+.approval .terminal::before,
+.plan .terminal::before {
+  color: var(--approval);
+}
+
+.error .terminal::before {
+  color: var(--error);
+}
+
+/* A speech bubble. */
+.cowork::before {
+  width: 15px;
+  height: 11px;
+  border: 1.5px solid;
+  border-radius: 5px 5px 5px 0;
+  content: "";
 }
 
 .note {

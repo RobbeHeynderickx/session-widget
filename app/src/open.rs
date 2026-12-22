@@ -23,6 +23,25 @@ fn open_link(url: &str) -> bool {
     result as usize > 32
 }
 
+/// Is the window this session is in the one the person is looking at?
+#[cfg(windows)]
+pub fn in_front(pid: u32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let owner = |window| {
+        let mut pid = 0;
+        // SAFETY: a window that is gone by now leaves the id at 0.
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+        pid
+    };
+    // SAFETY: no arguments; the result may be null, which matches no window below.
+    let front = unsafe { GetForegroundWindow() };
+    match console_window(pid) {
+        Some(window) => window == front,
+        // A program can have several windows; any of them will do.
+        None => ancestor_window(pid).is_some_and(|window| owner(window) == owner(front)),
+    }
+}
+
 #[cfg(windows)]
 fn show_window(pid: u32) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
@@ -59,32 +78,10 @@ fn console_window(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
 #[cfg(windows)]
 fn ancestor_window(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
     use std::collections::HashMap;
-    use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
     };
-
-    let mut parents: HashMap<u32, (u32, String)> = HashMap::new();
-    // SAFETY: the entry's size is set as the API asks; the handle is checked and closed once.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snapshot, &mut entry);
-        while more != 0 {
-            let end = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
-            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            parents.insert(entry.th32ProcessID, (entry.th32ParentProcessID, name));
-            more = Process32NextW(snapshot, &mut entry);
-        }
-        CloseHandle(snapshot);
-    }
 
     unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> i32 {
         let mut pid = 0;
@@ -102,6 +99,7 @@ fn ancestor_window(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
     // SAFETY: the callback only runs during this call.
     unsafe { EnumWindows(Some(collect), &raw mut windows as LPARAM) };
 
+    let parents = crate::processes::parents();
     let mut pid = pid;
     // A reused id could make the chain a circle.
     for _ in 0..32 {
@@ -124,21 +122,31 @@ fn open_link(url: &str) -> bool {
 
 /// Brings the app forward, not the tab: macOS asks the person's permission for that.
 #[cfg(not(windows))]
-fn show_window(mut pid: u32) -> bool {
+fn show_window(pid: u32) -> bool {
+    let open = |app: String| std::process::Command::new("open").args(["-a", &app]).status();
+    app_around(pid).is_some_and(|app| open(app).is_ok_and(|s| s.success()))
+}
+
+/// Is the app this session is in the one the person is looking at?
+#[cfg(target_os = "macos")]
+pub fn in_front(pid: u32) -> bool {
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
+    let path = front.and_then(|app| app.bundleURL()).and_then(|url| url.path());
+    path.is_some_and(|path| app_around(pid) == Some(path.to_string()))
+}
+
+#[cfg(not(windows))]
+fn app_around(mut pid: u32) -> Option<String> {
     for _ in 0..32 {
-        let id = pid.to_string();
-        let Ok(out) = std::process::Command::new("ps").args(["-o", "ppid=,comm=", "-p", &id]).output() else {
-            return false;
-        };
+        let out = std::process::Command::new("ps").args(["-o", "ppid=,comm=", "-p", &pid.to_string()]).output().ok()?;
         let line = String::from_utf8_lossy(&out.stdout);
-        let Some((parent, exe)) = line.trim().split_once(' ') else { return false };
+        let (parent, exe) = line.trim().split_once(' ')?;
         if let Some(app) = app_bundle(exe.trim()) {
-            return std::process::Command::new("open").args(["-a", app]).status().is_ok_and(|s| s.success());
+            return Some(app.into());
         }
-        let Ok(parent) = parent.parse() else { return false };
-        pid = parent;
+        pid = parent.parse().ok()?;
     }
-    false
+    None
 }
 
 /// The app a program belongs to, leaving out the Claude Code that the desktop app keeps for itself.

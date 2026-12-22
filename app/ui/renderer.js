@@ -13,14 +13,21 @@ function el(tag, className, text) {
   return node
 }
 
-function row({ id, title, status, need, detail }) {
+// What is inside each sign is drawn by the style sheet.
+const KINDS = { code: 'Claude Code in an app', terminal: 'Claude Code in a terminal', cowork: 'Cowork' }
+
+function row({ id, title, kind, status, need, detail }) {
   const item = el('button', `row ${status} ${need ?? ''}${status === 'idle' || !detail ? ' single' : ''}`)
   item.type = 'button'
   item.dataset.id = id
   const mark = el('span', 'mark')
   mark.setAttribute('role', 'img')
   mark.setAttribute('aria-label', need ?? status)
-  item.append(mark, el('span', 'title', title))
+  const sign = el('span', `kind ${kind}`)
+  sign.setAttribute('role', 'img')
+  sign.setAttribute('aria-label', KINDS[kind])
+  sign.title = KINDS[kind]
+  item.append(mark, el('span', 'title', title), sign)
   if (status === 'idle') item.append(el('span', 'idle-label', 'idle'))
   else if (detail) item.append(el('span', 'detail', detail))
   const entry = el('li', '')
@@ -31,7 +38,7 @@ function row({ id, title, status, need, detail }) {
 // What needs the person comes first, then what is running.
 function summary(rows) {
   if (!rows.length) return []
-  const top = ['waiting', 'working', 'idle'].find(status => rows.some(r => r.status === status))
+  const top = ['waiting', 'finished', 'working', 'idle'].find(status => rows.some(r => r.status === status))
   return [el('span', 'count', rows.filter(r => r.status === top).length), top]
 }
 

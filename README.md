@@ -4,7 +4,7 @@ A small floating card that stays above your other windows and lists every Claude
 session running on this computer, with one line on what each is doing. Open it from any
 Claude Code session with `/widget`.
 
-![The card listing five sessions](docs/card.png)
+<img src="docs/card.png" width="300" alt="The card listing eight sessions" />
 
 ## Install
 
@@ -31,7 +31,7 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 
 - `/widget` opens the card. The first time, it downloads the app (a few MB) from this
   repository's releases, checks it against the fingerprint in the plugin, and opens it.
-- The number at the top counts what matters most: sessions waiting for you, else working, else idle.
+- The number at the top counts what matters most: sessions waiting for you, else finished ones you have not opened yet, else working, else idle.
 - Drag it by its top bar, resize it with the bottom-right corner or any edge, close it with ✕. It remembers its place.
 - Click a chat to open it. A chat in the Claude desktop app opens there; for one in a terminal, the terminal's window comes to the front (the window, not the tab).
 - Drag a chat up or down to choose your own order. From then on chats stay where you put them, and new ones appear on top. With the keyboard: Tab to a chat, Enter opens it, Alt+↑ or Alt+↓ moves it.
@@ -40,29 +40,43 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 | Mark | Meaning |
 | --- | --- |
 | violet tile, bars | working; the second line says on what |
-| orange, **?** | has a question or a decision for you; the second line is the question |
+| orange, **?** | has a question or a decision for you, such as a proposed session; the second line is the question |
 | yellow, **✓** | wants your approval; the second line says for what |
 | yellow, list | has a plan ready for your approval |
 | red, **!** | stopped by an error or a usage limit |
 | orange, half disc | waiting for you, reason unknown |
+| green tile, dot | finished, and you have not opened it since |
 | ring | idle |
+
+The small sign on the right says where the session is:
+
+| Sign | Meaning |
+| --- | --- |
+| `</>` | Claude Code in the desktop app or VS Code |
+| `>_` in a filled window | Claude Code in a terminal, or started by a script |
+| speech bubble | Cowork (see Limits) |
 
 ## What it reads
 
 The card reads Claude's own session records (`~/.claude/sessions`) and the last 64 KB of
-each running session's log (`~/.claude/projects`), every two seconds. It changes nothing
-there and sends nothing over the network. The only download is the app itself, by `/widget`.
+each running session's log (`~/.claude/projects`), every two seconds. From the
+Claude desktop app's own log (`main.log`) it takes three things: which chat is open, when a
+chat finished, and whether a permission question is open. It changes nothing in any of
+these and sends nothing over the network. The only download is the app itself, by `/widget`.
 
 These files are Claude's internal format and can change in any update. If that happens the
 card says it can't read the session data. The link that opens a chat in the desktop app is internal too.
 
 ## Limits
 
-- Claude Code sessions on this computer only: no claude.ai chats in a browser, no cloud
-  sessions, no sessions inside WSL.
+- Claude Code sessions on this computer only: no claude.ai chats, in a browser or in the desktop
+  app, no cloud sessions, no sessions inside WSL. Cowork normally keeps its sessions in a sandbox
+  of its own, where the card cannot see them.
 - One Claude config folder: the one used by the session that opened the card.
-- What a session needs comes from Claude itself. Older versions do not record it, and then the card can only say working, waiting or idle.
-- A finished session counts as a question when its last message ends with one, so now and then a rhetorical question will too.
+- Older versions of Claude Code do not always record their state. For those the card goes by the session's log and, for a command, by whether it runs. An approval for a command or a file edit shows after ten seconds; one for another tool, such as a web page, looks like work.
+- A finished session counts as a question when one is near the end of its last message, so now and then a rhetorical question will too. So does a request to report back ("tell me when it is saved"), in English and Dutch.
+- The desktop app's dialogs inside a tool count as waiting for you too.
+- For a terminal the card only knows that its window was in front, not which tab, and only notices sessions that finish while the card is open.
 - It cannot cover a game in exclusive full-screen.
 - The app is not signed by a registered publisher.
 

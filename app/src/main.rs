@@ -2,7 +2,9 @@
 
 mod bounds;
 mod open;
+mod processes;
 mod sessions;
+mod watch;
 
 use bounds::Rect;
 use std::path::PathBuf;
@@ -24,6 +26,7 @@ fn unit(scale: f64) -> f64 {
 
 struct Card {
     config: PathBuf,
+    watch: Mutex<watch::Watch>,
     bounds_file: PathBuf,
     saved: Mutex<Option<Rect>>,
     order_file: PathBuf,
@@ -33,7 +36,11 @@ struct Card {
 impl Card {
     fn sessions(&self) -> sessions::Listing {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        let mut listing = sessions::list_sessions(&self.config, now, sessions::pid_alive);
+        let mut watch = self.watch.lock().unwrap();
+        watch.read_log();
+        let mut listing = sessions::list_sessions(&self.config, now, sessions::pid_alive, |chat| watch.asks(chat), processes::started);
+        watch.mark(&mut listing.rows, open::in_front);
+        listing.rows.sort_by_key(|row| row.status);
         sessions::arrange(&mut listing.rows, &self.order.lock().unwrap());
         listing
     }
@@ -100,6 +107,18 @@ fn config_dir(home: &std::path::Path) -> PathBuf {
         .map_or_else(|| home.join(".claude"), PathBuf::from)
 }
 
+/// The desktop app's own log. Where it is depends on how the app was installed: the one in use is the newest.
+fn app_log(home: &std::path::Path) -> PathBuf {
+    let folders = if cfg!(target_os = "macos") {
+        vec![home.join("Library/Logs/Claude")]
+    } else {
+        let folder = |name, logs| std::env::var_os(name).map(|dir| PathBuf::from(dir).join(logs));
+        [folder("LOCALAPPDATA", "Claude/Logs"), folder("APPDATA", "Claude/logs")].into_iter().flatten().collect()
+    };
+    let changed = |file: &PathBuf| file.metadata().and_then(|m| m.modified()).ok();
+    folders.into_iter().map(|folder| folder.join("main.log")).max_by_key(changed).unwrap_or_default()
+}
+
 fn build(app: &tauri::App, folder: PathBuf) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Claude chats")
@@ -132,6 +151,7 @@ fn open_card(app: &tauri::App) -> tauri::Result<()> {
     let order = std::fs::read(&order_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     app.manage(Card {
         config: config_dir(&home),
+        watch: Mutex::new(watch::Watch::new(app_log(&home))),
         bounds_file,
         saved: Mutex::new(saved),
         order_file,

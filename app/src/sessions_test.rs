@@ -44,7 +44,7 @@ impl Config {
         self
     }
     fn list(&self) -> Listing {
-        list_sessions(&self.0, NOW, |_| true)
+        list_sessions(&self.0, NOW, |_| true, |_| false, |_, _| true)
     }
     fn row(&self) -> Row {
         let mut rows = self.list().rows;
@@ -68,7 +68,7 @@ fn detail(log: &str) -> String {
 #[test]
 fn missing_sessions_folder_is_not_recognised() {
     let dir = temp();
-    assert_eq!(list_sessions(&dir, NOW, |_| true), Listing { recognised: false, version: None, rows: vec![] });
+    assert_eq!(list_sessions(&dir, NOW, |_| true, |_| false, |_, _| true), Listing { recognised: false, version: None, rows: vec![] });
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -102,7 +102,7 @@ fn version_is_that_of_the_newest_record() {
 #[test]
 fn dead_process_is_dropped() {
     let c = config(&[json!({ "pid": 1, "sessionId": "a" }), json!({ "pid": 2, "sessionId": "b" })]);
-    let rows = list_sessions(&c.0, NOW, |pid| pid != 2).rows;
+    let rows = list_sessions(&c.0, NOW, |pid| pid != 2, |_| false, |_, _| true).rows;
     assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["a"]);
 }
 
@@ -195,7 +195,7 @@ fn a_question_shows_itself() {
 
 #[test]
 fn an_approval_names_what_it_is_for() {
-    let old = tool("Bash", json!({ "description": "Old" }));
+    let old = call("old", "Bash", json!({ "description": "Old" })) + &result("old", "ok");
     for (call, text) in [
         (tool("Bash", json!({ "description": "Run the tests" })), "Approve: Run the tests"),
         (tool("Edit", json!({ "file_path": "/a/hero.tsx" })), "Approve: Edit hero.tsx"),
@@ -354,4 +354,229 @@ fn a_row_knows_its_process_and_its_chat_in_the_desktop_app() {
     assert_eq!((config(&[r.clone()]).row().pid, config(&[r.clone()]).row().chat), (1, None));
     r["hostSessionId"] = json!("local_1-a");
     assert_eq!(config(&[r]).row().chat.as_deref(), Some("local_1-a"));
+}
+
+fn call(id: &str, name: &str, input: Value) -> String {
+    json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }).to_string() + "\n"
+}
+
+fn result(id: &str, text: &str) -> String {
+    json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": [{ "type": "text", "text": text }] }] } }).to_string() + "\n"
+}
+
+fn working(need: (Status, Option<Need>, String)) -> bool {
+    need.0 == Status::Working
+}
+
+#[test]
+fn an_approval_names_the_call_that_waits_not_the_last_one() {
+    let log = call("1", "Bash", json!({ "description": "Run it" })) + &call("2", "Grep", json!({})) + &result("2", "ok");
+    assert_eq!(need("waiting", "permission prompt", &log).2, "Approve: Run it");
+    // A call that never got an answer, because the person stopped it, is not what waits now.
+    let log = call("0", "Bash", json!({ "description": "Stopped" })) + &prompt("go on") + &log;
+    assert_eq!(need("waiting", "permission prompt", &log).2, "Approve: Run it");
+}
+
+const PROPOSED: &str = "Proposed \"Publish it\" (task_id: task_92a). The user sees a card.";
+
+fn proposed() -> String {
+    let input = json!({ "initiation": "own_initiative", "title": "Publish it" });
+    prompt("go") + &call("p", "mcp__ccd_session__start_session", input) + &result("p", PROPOSED)
+}
+
+#[test]
+fn a_proposed_session_is_a_question_from_the_moment_its_card_is_up() {
+    let shown = (Status::Waiting, Some(Need::Question), "Start \u{201c}Publish it\u{201d}?".to_string());
+    let ended = proposed() + &call("w", "mcp__ccd_turn__wrap_up", json!({ "recap": "x" })) + &result("w", "ok") + &say("Your call.");
+    assert_eq!(need("busy", "", &proposed()), shown);
+    assert_eq!(need("busy", "", &ended), shown);
+    assert_eq!(need("idle", "", &ended), shown);
+    // A message Claude Code sent itself does not answer it.
+    let note = "<task-notification>done</task-notification>";
+    assert_eq!(need("idle", "", &(ended.clone() + &prompt(note) + &say("Noted."))), shown);
+    // Claude went on with something else meanwhile.
+    assert!(working(need("busy", "", &(proposed() + &call("b", "Bash", json!({}))))));
+}
+
+#[test]
+fn an_answered_proposal_is_no_question() {
+    let started = "<system-reminder>\nThe user started your proposal task_92a\n</system-reminder>";
+    let dismissed = call("d", "mcp__ccd_session__dismiss_task", json!({ "task_id": "task_92a" })) + &result("d", "ok");
+    for after in [prompt(started), prompt("no thanks"), prompt("<system-reminder>x</system-reminder>\nno thanks"), dismissed] {
+        assert_eq!(need("idle", "", &(proposed() + &after + &say("Done."))).0, Status::Idle, "{after}");
+        assert!(working(need("busy", "", &(proposed() + &after))), "{after}");
+    }
+    let refused = call("p", "mcp__ccd_session__start_session", json!({ "initiation": "own_initiative", "title": "x" })) + &result("p", "Refused");
+    assert!(working(need("busy", "", &refused)));
+}
+
+#[test]
+fn a_dialog_of_the_desktop_app_waits_though_claude_says_busy() {
+    let asks = |name: &str, input: Value| need("busy", "", &call("1", name, input));
+    let approve = |text: &str| (Status::Waiting, Some(Need::Approval), text.to_string());
+    assert_eq!(asks("mcp__computer-use__request_access", json!({})), approve("Approve: Access"));
+    assert_eq!(asks("mcp__ccd_directory__change_directory", json!({ "path": "/w/shop" })), approve("Approve: Change directory shop"));
+    let offer = asks("mcp__ccd_session__start_session", json!({ "initiation": "offer", "title": "Publish it" }));
+    assert_eq!(offer, (Status::Waiting, Some(Need::Question), "New session for \u{201c}Publish it\u{201d}?".to_string()));
+
+    let ask = json!({ "questions": [{ "question": "Tea or coffee?" }] });
+    assert_eq!(asks("AskUserQuestion", ask), (Status::Waiting, Some(Need::Question), "Tea or coffee?".to_string()));
+    assert_eq!(asks("ExitPlanMode", json!({})).1, Some(Need::Plan));
+
+    let answered = call("1", "mcp__computer-use__request_access", json!({})) + &result("1", "ok");
+    assert!(working(need("busy", "", &answered)));
+    assert!(working(asks("mcp__shop__request_refund", json!({}))));
+}
+
+#[test]
+fn any_other_app_tool_waits_for_the_person_once_it_takes_long() {
+    let row = |name: &str, age: u64| config(&[busy("a")]).log("a", &call("1", name, json!({}))).log_changed_at("a", NOW - age).row();
+    let slow = row("mcp__ccd_session_mgmt__set_session_effort", 11_000);
+    assert_eq!((slow.need, slow.detail.as_str()), (Some(Need::Approval), "Approve: Set session effort"));
+    assert_eq!(row("mcp__ccd_session_mgmt__set_session_effort", 2_000).status, Status::Working);
+    assert_eq!(row("Bash", 11_000).status, Status::Working);
+    // The app's task list never asks anything.
+    assert_eq!(row("mcp__ccd_turn__update_plan", 11_000).status, Status::Working);
+}
+
+#[test]
+fn a_card_of_the_desktop_app_is_an_approval() {
+    let mut record = busy("a");
+    record["hostSessionId"] = json!("local_a");
+    let shown = |asks: bool, log: &str| {
+        let c = config(&[record.clone()]).log("a", log);
+        let row = list_sessions(&c.0, NOW, |_| true, |chat| asks && chat == "local_a", |_, _| true).rows.remove(0);
+        (row.status, row.need, row.detail)
+    };
+    let approve = |text: &str| (Status::Waiting, Some(Need::Approval), text.to_string());
+    let batch = json!({ "actions": [{ "name": "resize", "input": {} }, { "name": "navigate", "input": { "url": "https://www.example.com/a?b" } }] });
+    for (name, input, text) in [
+        ("mcp__Claude_Browser__navigate", json!({ "url": "https://www.example.com/a?b" }), "Approve: Open www.example.com"),
+        ("mcp__Claude_Browser__browser_batch", batch, "Approve: Open www.example.com"),
+        ("mcp__claude-in-chrome__navigate", json!({ "url": "https://www.example.com/" }), "Approve: Open www.example.com"),
+        ("mcp__Claude_Browser__find", json!({ "query": "x" }), "Approve: Find"),
+        ("Bash", json!({ "description": "Run it" }), "Approve: Run it"),
+    ] {
+        assert_eq!(shown(true, &call("1", name, input.clone())), approve(text));
+        assert!(working(shown(false, &call("1", name, input))), "{name}");
+    }
+    let ask = call("1", "AskUserQuestion", json!({ "questions": [{ "question": "Tea?" }] }));
+    assert_eq!(shown(true, &ask).1, Some(Need::Question));
+}
+
+#[test]
+fn a_question_with_more_text_after_it_is_still_a_question() {
+    let asked = |text: &str| need("idle", "", &say(text)).2;
+    assert_eq!(asked("Done.\n\nWhere are the two files? You can also drag them in again."), "Where are the two files?");
+    assert_eq!(asked("**Shall I push it now?**\n\nI would wait for the review."), "Shall I push it now?");
+    assert_eq!(asked("Do you want A or B?\n\n- A is fast.\n- B is cheap."), "Do you want A or B?");
+    for no_question in [
+        "Shall I push it now?\n\nI did, as you asked.\n\nAll tests pass.",
+        "The name is the question it answers.\n\n- **Is it left to build?** The last list says so.",
+        "It shows \"Shall I push it now?\" in orange.",
+        "It asks (shall I push it now?) and waits.",
+        "```\nshall I push it now? yes\n```",
+        "| a | is it done yet? | b |",
+        "See https://example.com/a?b=1 for more.",
+    ] {
+        assert_eq!(asked(no_question), "", "{no_question}");
+    }
+}
+
+#[test]
+fn without_status_the_log_tells_whether_the_turn_is_over() {
+    let said = |stop: Value| {
+        json!({ "type": "assistant", "message": { "stop_reason": stop, "content": [{ "type": "text", "text": "Ok." }] } }).to_string() + "\n"
+    };
+    let shown = |log: &str, started: u64| {
+        let r = json!({ "pid": 1, "sessionId": "a", "name": "T", "startedAt": started });
+        let row = config(&[r]).log("a", log).log_changed_at("a", NOW - 60_000).row();
+        (row.status, row.need)
+    };
+    let run = prompt("go") + &call("1", "Bash", json!({}));
+    let ask = prompt("go") + &call("1", "AskUserQuestion", json!({ "questions": [{ "question": "Tea?" }] }));
+    let plan = prompt("go") + &call("1", "ExitPlanMode", json!({}));
+    assert_eq!(shown(&run, 1), (Status::Working, None));
+    assert_eq!(shown(&(run.clone() + &result("1", "ok")), 1), (Status::Working, None));
+    assert_eq!(shown(&prompt("go"), 1), (Status::Working, None));
+    assert_eq!(shown(&ask, 1), (Status::Waiting, Some(Need::Question)));
+    assert_eq!(shown(&plan, 1), (Status::Waiting, Some(Need::Plan)));
+    assert_eq!(shown(&(run.clone() + &said(json!("end_turn"))), 1), (Status::Idle, None));
+    assert_eq!(shown(&(run.clone() + &said(Value::Null)), 1), (Status::Working, None));
+    for own in ["<command-name>/clear</command-name>", "<local-command-stdout>x", "[Request interrupted by user]"] {
+        assert_eq!(shown(&(run.clone() + &prompt(own)), 1), (Status::Idle, None), "{own}");
+    }
+    assert_eq!(shown(&run, NOW - 30_000), (Status::Idle, None), "reopened: that turn died with its process");
+}
+
+#[test]
+fn a_row_says_where_its_chat_is() {
+    let kind = |entrypoint: &str, host: Option<&str>| {
+        let mut r = busy("a");
+        r["entrypoint"] = json!(entrypoint);
+        r["hostSessionId"] = json!(host);
+        config(&[r]).row().kind
+    };
+    assert_eq!(kind("claude-desktop", Some("local_a")), Kind::Code);
+    assert_eq!(kind("claude-vscode", None), Kind::Code);
+    assert_eq!(kind("cli", None), Kind::Terminal);
+    assert_eq!(kind("claude-desktop", None), Kind::Terminal, "started by a command in a desktop chat, which passes its name on");
+    assert_eq!(kind("local-agent", Some("local_a")), Kind::Cowork);
+}
+
+#[test]
+fn a_question_before_a_list_of_examples_or_among_them_counts() {
+    let asked = |text: &str| need("idle", "", &say(text)).2;
+    let listed = "In short:\n\n- **What it is for** \u{2014} what does it solve?\n- **The stack**, if you have one.\n\nOnce I have that, I'll start.";
+    assert_eq!(asked(listed), "What it is for \u{2014} what does it solve?");
+    assert_eq!(asked("1. Which colour do you want?\n2. Which size do you want?\n\nThen I'll start."), "Which colour do you want?");
+    let bold = "I need one thing:\n\n**What should it do?** A sentence or two.\n\nFor example: a list.\n\nThen I'll start.";
+    assert_eq!(asked(bold), "What should it do?");
+    assert_eq!(asked("**Is it fast?** Yes.\n\nOne.\n\nTwo.\n\nThree.\n\nFour."), "");
+    assert_eq!(asked("Sell only now and then? Then a note will do.\n\nOne.\n\nTwo."), "");
+}
+
+#[test]
+fn a_request_to_report_back_waits_for_the_person() {
+    let asked = |text: &str| need("idle", "", &say(text));
+    let shown = |text: &str| (Status::Waiting, Some(Need::Question), text.to_string());
+    assert_eq!(asked("Fill in the key.\n\nWhen that's saved, tell me. I'll go on then."), shown("When that's saved, tell me."));
+    assert_eq!(asked("Put it in `.env`, save it, and let me know."), shown("Put it in `.env`, save it, and let me know."));
+    assert_eq!(asked("Laat me weten welke je kiest."), shown("Laat me weten welke je kiest."));
+    for no_request in [
+        "Let me know if you want it shorter.",
+        "If you meant the other one, tell me and I'll stop.",
+        "Laat het me weten als er iets niet klopt.",
+        "The build runs; a watch will tell me when it's done.",
+        "Tell me when it is saved.\n\nDone since.\n\nAll good.",
+    ] {
+        assert_eq!(asked(no_request).0, Status::Idle, "{no_request}");
+    }
+}
+
+#[test]
+fn without_status_a_call_that_never_started_waits_for_approval() {
+    // 2027-01-15T08:00:00Z is NOW.
+    let called = |name: &str| {
+        let mut line: Value = serde_json::from_str(&call("1", name, json!({ "description": "Run it", "file_path": "/a/b.rs" }))).unwrap();
+        line["timestamp"] = json!("2027-01-15T07:59:00.500Z");
+        prompt("go") + &line.to_string() + "\n"
+    };
+    let shown = |name: &str, host: Option<&str>, child_from: Option<u64>, changed: u64| {
+        let r = json!({ "pid": 7, "sessionId": "a", "name": "T", "startedAt": 1, "hostSessionId": host });
+        let c = config(&[r]).log("a", &called(name)).log_changed_at("a", changed);
+        let started = |pid: u32, since: u64| pid == 7 && child_from.is_some_and(|at| at >= since);
+        let row = list_sessions(&c.0, NOW, |_| true, |_| false, started).rows.remove(0);
+        (row.status, row.need)
+    };
+    let approval = (Status::Waiting, Some(Need::Approval));
+    let working = (Status::Working, None);
+    let quiet = NOW - 59_000;
+    assert_eq!(shown("Bash", None, None, quiet), approval);
+    assert_eq!(shown("Bash", None, Some(NOW - 600_000), quiet), approval, "a helper from long before is not the command");
+    assert_eq!(shown("Bash", None, Some(NOW - 59_400), quiet), working);
+    assert_eq!(shown("Edit", None, Some(NOW - 59_400), quiet), approval, "an edit takes no time");
+    assert_eq!(shown("Bash", None, None, NOW - 2_000), working, "too early to tell");
+    assert_eq!(shown("mcp__x__send", None, None, quiet), working, "nothing shows whether this one runs");
+    assert_eq!(shown("Bash", Some("local_a"), None, quiet), working, "the app's log is surer");
 }

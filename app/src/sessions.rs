@@ -25,6 +25,8 @@ pub struct Listing {
 pub enum Status {
     Working,
     Waiting,
+    /// At rest, and the person has not looked at it since.
+    Finished,
     Idle,
 }
 
@@ -38,10 +40,20 @@ pub enum Need {
     Error,
 }
 
+/// Where the person talks to it.
+#[derive(Serialize, Debug, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Code,
+    Terminal,
+    Cowork,
+}
+
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Row {
     pub id: String,
     pub title: String,
+    pub kind: Kind,
     pub status: Status,
     pub need: Option<Need>,
     pub detail: String,
@@ -58,7 +70,15 @@ pub fn arrange(rows: &mut [Row], order: &[String]) {
     rows.sort_by_key(|row| order.iter().position(|id| *id == row.id).map_or(0, |i| i + 1));
 }
 
-pub fn list_sessions(config: &Path, now_ms: u64, is_alive: impl Fn(u32) -> bool) -> Listing {
+/// `asks` tells whether the desktop app has a permission card open in a chat, `started` whether a
+/// process has started another one since a moment.
+pub fn list_sessions(
+    config: &Path,
+    now_ms: u64,
+    is_alive: impl Fn(u32) -> bool,
+    asks: impl Fn(&str) -> bool,
+    started: impl Fn(u32, u64) -> bool,
+) -> Listing {
     let Ok(files) = fs::read_dir(config.join("sessions")) else { return Listing::default() };
     let mut json_files = 0;
     let mut records: Vec<Value> = Vec::new();
@@ -68,8 +88,8 @@ pub fn list_sessions(config: &Path, now_ms: u64, is_alive: impl Fn(u32) -> bool)
         records.extend(record.filter(|r| r["pid"].is_u64() && r["sessionId"].is_string()));
     }
 
-    let started = |r: &Value| r["startedAt"].as_u64().unwrap_or(0);
-    records.sort_by_key(started);
+    let began = |r: &Value| r["startedAt"].as_u64().unwrap_or(0);
+    records.sort_by_key(began);
     let mut newest: HashMap<&str, &Value> = HashMap::new();
     for r in &records {
         if u32::try_from(r["pid"].as_u64().unwrap()).is_ok_and(&is_alive) {
@@ -77,7 +97,7 @@ pub fn list_sessions(config: &Path, now_ms: u64, is_alive: impl Fn(u32) -> bool)
         }
     }
 
-    let mut rows: Vec<Row> = newest.values().map(|r| row(config, r, now_ms)).collect();
+    let mut rows: Vec<Row> = newest.values().map(|r| row(config, r, now_ms, &asks, &started)).collect();
     rows.sort_by(|a, b| (a.status, b.active_at, &a.id).cmp(&(b.status, a.active_at, &b.id)));
     Listing {
         recognised: json_files == 0 || !records.is_empty(),
@@ -86,33 +106,53 @@ pub fn list_sessions(config: &Path, now_ms: u64, is_alive: impl Fn(u32) -> bool)
     }
 }
 
-fn row(config: &Path, record: &Value, now_ms: u64) -> Row {
+fn row(
+    config: &Path,
+    record: &Value,
+    now_ms: u64,
+    asks: &impl Fn(&str) -> bool,
+    started: &impl Fn(u32, u64) -> bool,
+) -> Row {
+    let pid = record["pid"].as_u64().unwrap_or(0) as u32;
     let id = record["sessionId"].as_str().unwrap();
     let log = find_log(config, id);
     let changed = log.as_ref().and_then(|p| {
         let since = p.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
         Some(since.as_millis() as u64)
     });
-    let status = match record["status"].as_str() {
-        Some("busy") => Status::Working,
-        Some("waiting") => Status::Waiting,
-        Some("idle") => Status::Idle,
-        _ if changed.is_some_and(|ms| ms + FRESH_MS >= now_ms) => Status::Working,
+    let lines = log.map_or(Vec::new(), |path| tail(&path));
+    let chat = record["hostSessionId"].as_str();
+    let status = match (record["status"].as_str(), turn_over(&lines)) {
+        (Some("busy"), _) => Status::Working,
+        (Some("waiting"), _) => Status::Waiting,
+        (Some("idle"), _) => Status::Idle,
+        // Older versions record no status. A turn from before this process started died with the previous one.
+        (_, Some(false)) if changed >= record["startedAt"].as_u64() => Status::Working,
+        (_, None) if changed.is_some_and(|ms| ms + FRESH_MS >= now_ms) => Status::Working,
         _ => Status::Idle,
     };
 
     let name = record["name"].as_str().filter(|n| !n.trim().is_empty());
-    let lines = log.map_or(Vec::new(), |path| tail(&path));
     let title = name.or_else(|| last_text(&lines, "custom-title", "customTitle")).unwrap_or_else(|| {
         base_name(record["cwd"].as_str().unwrap_or(""))
     });
     let (status, need, detail) = match status {
-        Status::Working => (status, None, brief(&doing(&lines))),
+        Status::Working => {
+            let quiet = changed.is_some_and(|ms| ms + FRESH_MS < now_ms);
+            let unrecorded = chat.is_none() && record["status"].is_null() && quiet;
+            let asks = || chat.is_some_and(asks) || unrecorded && not_started(&lines, |since| started(pid, since));
+            let card = || asks().then(|| waiting_for("permission prompt", &lines));
+            let asked = open_dialog(&lines, quiet).map(|(need, detail)| (Some(need), detail)).or_else(card);
+            match asked.or_else(|| proposal(&lines, true).map(|(need, detail)| (Some(need), detail))) {
+                Some((need, detail)) => (Status::Waiting, need, detail),
+                None => (status, None, brief(&doing(&lines))),
+            }
+        }
         Status::Waiting => {
             let (need, detail) = waiting_for(record["waitingFor"].as_str().unwrap_or(""), &lines);
             (status, need, detail)
         }
-        Status::Idle => match left_open(&lines) {
+        Status::Finished | Status::Idle => match left_open(&lines).or_else(|| proposal(&lines, false)) {
             Some((need, detail)) => (Status::Waiting, Some(need), detail),
             None => (status, None, String::new()),
         },
@@ -120,12 +160,19 @@ fn row(config: &Path, record: &Value, now_ms: u64) -> Row {
     Row {
         id: id.into(),
         title: one_line(title),
+        kind: match record["entrypoint"].as_str() {
+            Some("local-agent") => Kind::Cowork,
+            Some("claude-vscode") => Kind::Code,
+            // The name of the desktop app is passed on to whatever its chats start; the chat's id is not.
+            _ if chat.is_some() => Kind::Code,
+            _ => Kind::Terminal,
+        },
         status,
         need,
         detail,
         active_at: record["updatedAt"].as_u64().or(changed).or(record["startedAt"].as_u64()).unwrap_or(0),
-        pid: record["pid"].as_u64().unwrap_or(0) as u32,
-        chat: record["hostSessionId"].as_str().map(String::from),
+        pid,
+        chat: chat.map(String::from),
     }
 }
 
@@ -194,10 +241,135 @@ fn doing(lines: &[Value]) -> String {
         .unwrap_or_else(|| last_text(lines, "last-prompt", "lastPrompt").unwrap_or("").into())
 }
 
-/// For a session Claude itself marks as waiting; the call it waits on is the last one in the log.
+/// Whether Claude has nothing left to do, going by the last thing said; `None` when nothing was.
+fn turn_over(lines: &[Value]) -> Option<bool> {
+    let said = |l: &&Value| (l["type"] == "user" || l["type"] == "assistant") && l["isMeta"] != true;
+    let last = lines.iter().rev().find(said)?;
+    if last["type"] == "assistant" {
+        let stop = &last["message"]["stop_reason"];
+        return Some(last["isApiErrorMessage"] == true || stop.is_string() && stop != "tool_use");
+    }
+    let own = ["<command-name", "<local-command", "[Request interrupted"];
+    Some(prompt_text(last).any(|text| own.iter().any(|start| text.trim_start().starts_with(start))))
+}
+
+/// The lines since the last message Claude got, from the person or from Claude Code itself.
+fn turn(lines: &[Value]) -> &[Value] {
+    let prompted = |l: &Value| l["type"] == "user" && !blocks(l).any(|b| b["type"] == "tool_result");
+    &lines[lines.iter().rposition(prompted).map_or(0, |i| i + 1)..]
+}
+
+/// The first call of this turn without a result: calls made together are dealt with in order.
+fn pending(lines: &[Value]) -> Option<&Value> {
+    let turn = turn(lines);
+    let done = |call: &Value| turn.iter().flat_map(blocks).any(|b| b["tool_use_id"].is_string() && b["tool_use_id"] == call["id"]);
+    calls(turn).into_iter().find(|call| !done(call))
+}
+
+/// The site a call of a browser goes to.
+fn site(call: &Value) -> Option<String> {
+    call["name"].as_str().filter(|name| name.starts_with("mcp__Claude_Browser__") || name.starts_with("mcp__claude-in-chrome__"))?;
+    let steps = call["input"]["actions"].as_array().into_iter().flatten().map(|step| &step["input"]);
+    let url = std::iter::once(&call["input"]).chain(steps).find_map(|input| input["url"].as_str())?;
+    Some(format!("Open {}", url.split_once("://")?.1.split(['/', '?', '#']).next()?))
+}
+
+/// Is Claude at a call that should be done or running by now, but is not? Then it waits for a yes.
+fn not_started(lines: &[Value], started: impl Fn(u64) -> bool) -> bool {
+    let Some(call) = pending(lines) else { return false };
+    match call["name"].as_str() {
+        Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => true,
+        // A command runs as a process of its own.
+        Some("Bash" | "PowerShell") => {
+            let line = lines.iter().rev().find(|l| blocks(l).any(|b| b["id"] == call["id"]));
+            line.and_then(|l| epoch_ms(l["timestamp"].as_str()?)).is_some_and(|asked| !started(asked))
+        }
+        // shortcut: other tools show no sign of running, so they count as work; add them if they ever do.
+        _ => false,
+    }
+}
+
+/// `2026-12-22T10:44:23.123Z` in milliseconds since 1970.
+fn epoch_ms(iso: &str) -> Option<u64> {
+    let n = |from: usize, to: usize| iso.get(from..to)?.parse::<u64>().ok();
+    let (year, month, day) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    // Counting years from March puts the leap day at the end.
+    let (y, m) = if month > 2 { (year, month - 3) } else { (year.checked_sub(1)?, month + 9) };
+    let days = (y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day).checked_sub(719_469)?;
+    Some((((days * 24 + n(11, 13)?) * 60 + n(14, 16)?) * 60 + n(17, 19)?) * 1000 + n(20, 23)?)
+}
+
+fn what(call: &Value) -> String {
+    let what = site(call).or_else(|| telling(call)).unwrap_or_else(|| tool_name(call));
+    let what = brief(what.strip_prefix("Request ").unwrap_or(&what));
+    let mut letters = what.chars();
+    letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// Questions Claude does not always report: it calls a session busy while a tool of the desktop app
+/// has a dialog open.
+fn open_dialog(lines: &[Value], quiet: bool) -> Option<(Need, String)> {
+    let call = pending(lines)?;
+    let name = call["name"].as_str()?;
+    if name == START_SESSION && call["input"]["initiation"] == "offer" {
+        let title = call["input"]["title"].as_str().unwrap_or("this");
+        return Some((Need::Question, one_line(&format!("New session for \u{201c}{title}\u{201d}?"))));
+    }
+    if name == "AskUserQuestion" || name == "ExitPlanMode" {
+        let (need, detail) = waiting_for(if name == "ExitPlanMode" { "permission prompt" } else { "input needed" }, lines);
+        return need.map(|need| (need, detail));
+    }
+    let app = name.starts_with("mcp__ccd_") && !name.starts_with(TURN_TOOLS);
+    let asks = name == "mcp__ccd_directory__change_directory"
+        || (app || name.starts_with("mcp__computer-use__") || name.starts_with("mcp__Claude_Browser__"))
+            && name.contains("__request_");
+    // The app's own tools answer within seconds, unless they ask the person something.
+    (asks || app && quiet).then(|| (Need::Approval, format!("Approve: {}", what(call))))
+}
+
+const START_SESSION: &str = "mcp__ccd_session__start_session";
+/// The app's task list and closing recap.
+const TURN_TOOLS: &str = "mcp__ccd_turn__";
+
+/// A card that proposes a new session, until the person starts it, dismisses it or types something else.
+/// While Claude is busy it only counts if Claude has nothing left to do but close its turn.
+fn proposal(lines: &[Value], busy: bool) -> Option<(Need, String)> {
+    lines.iter().enumerate().rev().find_map(|(i, line)| {
+        let call = blocks(line).find(|b| b["name"] == START_SESSION && b["input"]["initiation"] == "own_initiative")?;
+        let after = &lines[i + 1..];
+        let result = after.iter().flat_map(blocks).find(|b| b["tool_use_id"].is_string() && b["tool_use_id"] == call["id"])?;
+        let result = result["content"].to_string();
+        let task = result.split_once("task_id: ")?.1.split(|c: char| !c.is_alphanumeric() && c != '_').next()?;
+        let calls = calls(after);
+        let answered = after.iter().any(|l| typed(l) || prompt_text(l).any(|text| text.contains(task)))
+            || calls.iter().any(|c| c["input"]["task_id"] == task);
+        let closing = |c: &&Value| c["name"].as_str().is_some_and(|n| n.starts_with(TURN_TOOLS) || n == START_SESSION);
+        if answered || busy && !calls.iter().all(closing) {
+            return None;
+        }
+        let title = call["input"]["title"].as_str()?;
+        Some((Need::Question, one_line(&format!("Start \u{201c}{title}\u{201d}?"))))
+    })
+}
+
+fn prompt_text(line: &Value) -> impl Iterator<Item = &str> {
+    let own = line["type"] == "user" && line["isMeta"] != true;
+    let texts = line["message"]["content"].as_str().into_iter().chain(blocks(line).filter_map(|b| b["text"].as_str()));
+    texts.filter(move |_| own)
+}
+
+/// Did the person write this, or did Claude Code send it by itself?
+fn typed(line: &Value) -> bool {
+    prompt_text(line).any(|text| {
+        let own = text.rsplit("</system-reminder>").next().unwrap_or("").trim();
+        !own.is_empty() && !own.starts_with("<task-notification")
+    })
+}
+
+/// For a session Claude itself marks as waiting.
 fn waiting_for(reason: &str, lines: &[Value]) -> (Option<Need>, String) {
     let calls = calls(lines);
-    let last = calls.last();
+    let last = pending(lines).or(calls.last().copied());
     match reason {
         "input needed" => {
             let asked = last.and_then(|call| call["input"]["questions"][0]["question"].as_str());
@@ -206,12 +378,9 @@ fn waiting_for(reason: &str, lines: &[Value]) -> (Option<Need>, String) {
         "permission prompt" if last.is_some_and(|call| call["name"] == "ExitPlanMode") => {
             (Some(Need::Plan), "Plan ready for your approval".into())
         }
-        "permission prompt" if last.is_some() => {
-            let what = last.map(|call| telling(call).unwrap_or_else(|| tool_name(call))).unwrap_or_default();
-            (Some(Need::Approval), format!("Approve: {}", brief(&what)))
-        }
         "permission prompt" | "sandbox request" | "worker request" => {
-            (Some(Need::Approval), "Needs your approval".into())
+            let call = last.filter(|_| reason == "permission prompt");
+            (Some(Need::Approval), call.map_or("Needs your approval".into(), |call| format!("Approve: {}", what(call))))
         }
         _ => (None, "Waiting for you".into()),
     }
@@ -219,8 +388,7 @@ fn waiting_for(reason: &str, lines: &[Value]) -> (Option<Need>, String) {
 
 /// For a session at rest: did its last turn stop on an error, or end by asking the person something?
 fn left_open(lines: &[Value]) -> Option<(Need, String)> {
-    let prompted = |l: &Value| l["type"] == "user" && !blocks(l).any(|b| b["type"] == "tool_result");
-    let turn = &lines[lines.iter().rposition(prompted).map_or(0, |i| i + 1)..];
+    let turn = turn(lines);
     let last = turn.iter().rev().find(|l| l["type"] == "assistant")?;
     if last["isApiErrorMessage"] == true {
         let why = if last["error"] == "rate_limit" { "Stopped: usage limit reached" } else { "Stopped by an error" };
@@ -231,8 +399,73 @@ fn left_open(lines: &[Value]) -> Option<(Need, String)> {
     let text = blocks(last).filter_map(|b| b["text"].as_str()).last().unwrap_or("");
     let line = text.trim_end().lines().last().unwrap_or("").trim_matches(['*', '_', ' ']);
     let sentence = [". ", "! ", "? "].iter().filter_map(|end| line.rfind(end)).max().map_or(line, |i| &line[i + 2..]);
-    let question = boxed.or(sentence.ends_with('?').then_some(sentence))?;
-    Some((Need::Question, one_line(question)))
+    let question = boxed.or(sentence.ends_with('?').then_some(sentence)).or_else(|| question_in(text)).or_else(|| request_in(text))?;
+    Some((Need::Question, one_line(&question.replace("**", ""))))
+}
+
+/// The paragraphs of a message, last one first, without code.
+fn paragraphs(text: &str) -> Vec<&str> {
+    let prose = text.split("```").step_by(2);
+    let mut all: Vec<_> = prose.flat_map(|part| part.split("\n\n")).map(str::trim).filter(|p| !p.is_empty()).collect();
+    all.reverse();
+    all
+}
+
+/// A line without its list mark; `None` for tables, headings and quotes.
+fn unlisted(line: &str) -> Option<(bool, &str)> {
+    let line = line.trim();
+    if line.starts_with(['|', '#', '>']) {
+        return None;
+    }
+    let item = ["- ", "* ", "+ "].iter().find_map(|mark| line.strip_prefix(mark)).or_else(|| {
+        let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        (rest.len() < line.len()).then(|| rest.strip_prefix(". ").or(rest.strip_prefix(") "))).flatten()
+    });
+    Some((item.is_some(), item.unwrap_or(line)))
+}
+
+fn sentences(line: &str) -> Vec<&str> {
+    let mut start = 0;
+    let mut found = vec![];
+    for (i, _) in line.match_indices(['.', '!', '?']) {
+        let next = line[i + 1..].trim_start_matches(['*', '_']).chars().next();
+        if next.is_none_or(char::is_whitespace) {
+            found.push(line[start..=i].trim_start_matches(['*', '_', ' ']));
+            start = i + 1;
+        }
+    }
+    found
+}
+
+/// A question near the end of a message that goes on after it.
+fn question_in(text: &str) -> Option<&str> {
+    // "Why? Because…" answers itself.
+    let asks = |s: &&str| s.ends_with('?') && s.split(' ').count() > 2;
+    let paragraphs = paragraphs(text);
+    let near = paragraphs.iter().take(2).find_map(|p| {
+        let lines: Vec<_> = p.lines().filter_map(unlisted).collect();
+        let plain = lines.iter().rev().filter(|l| !l.0).find_map(|l| sentences(l.1).into_iter().rfind(asks));
+        // In a list, a question with more text behind it is a heading that text answers.
+        plain.or_else(|| lines.iter().filter(|l| l.0).find_map(|l| sentences(l.1).pop().filter(asks).filter(|_| l.1.ends_with(['?', '*']))))
+    });
+    // Examples may follow, but a question all in bold is the point of the message.
+    near.or_else(|| {
+        paragraphs.iter().take(4).filter_map(|p| p.strip_prefix("**")?.split_once("**")).map(|(bold, _)| bold).find(asks)
+    })
+}
+
+/// "Tell me when it is saved": nothing goes on until the person does.
+// shortcut: English and Dutch only; add a language's words when someone needs them.
+fn request_in(text: &str) -> Option<&str> {
+    const ASKS: [&str; 5] = ["tell me", "let me know", "laat me weten", "laat het me weten", "laat het weten"];
+    // An offer ("let me know if…"), or something else that will do the telling.
+    const NOT: [&str; 7] = ["if", "als", "indien", "mocht", "will", "would", "can"];
+    paragraphs(text).into_iter().take(2).flat_map(|p| p.lines().rev().filter_map(unlisted)).filter(|l| !l.0).find_map(|(_, line)| {
+        sentences(line).into_iter().rfind(|s| {
+            let s = s.to_lowercase();
+            ASKS.iter().any(|ask| s.contains(ask)) && !s.split(|c: char| !c.is_alphabetic()).any(|word| NOT.contains(&word))
+        })
+    })
 }
 
 /// The step a session's task list is on. The desktop app's list moves on with
