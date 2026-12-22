@@ -10,11 +10,24 @@
     <header data-tauri-drag-region>
       <h1>Claude chats</h1>
       <p id="headline"></p>
+      <button id="theme" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path class="moon" d="M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1Z" />
+          <path class="sun" d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6ZM8 1.2v1.2m0 11.2v1.2M1.2 8h1.2m11.2 0h1.2M3.2 3.2l.85.85m7.9 7.9.85.85m0-9.6-.85.85m-7.9 7.9-.85.85" />
+        </svg>
+      </button>
       <button id="close" type="button" aria-label="Close">
         <svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1 1 8 8m0-8-8 8" /></svg>
       </button>
     </header>
     <main id="list"></main>
     <svg id="grip" viewBox="0 0 28 28" aria-hidden="true"><path d="M23.5 7.5a16.5 16.5 0 0 1-16 16" /></svg>
+    <!-- After the signs Claude Code has for these places. -->
+    <template id="sign-remote">
+      <svg viewBox="0 0 18 18"><path d="M3.75 2.75h10.5a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5H3.75a1.5 1.5 0 0 1-1.5-1.5v-6.5a1.5 1.5 0 0 1 1.5-1.5ZM9 12.25v3M6 15.25h6" /></svg>
+    </template>
+    <template id="sign-cloud">
+      <svg viewBox="0 0 18 18"><path d="M5.25 14.25a3.5 3.5 0 0 1-.5-6.96 4.5 4.5 0 0 1 8.7.96 3.02 3.02 0 0 1-.2 6Z" /></svg>
+    </template>
   </body>
 </html>

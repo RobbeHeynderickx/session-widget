@@ -5,6 +5,7 @@ let shown
 let press // the row under a held mouse button: { row, y, dragging }
 let moves = 0
 let turns = 0
+let adding = false // `/widget-add`: the removed chats are listed instead
 
 // Titles and details come from session files: always textContent, never innerHTML.
 function el(tag, className, text) {
@@ -23,18 +24,20 @@ const KINDS = {
   cloud: 'Claude Code in the cloud',
 }
 
-function row({ id, title, kind, status, need, detail, parent, from }, depth) {
-  const item = el('button', `row ${status} ${need ?? ''}${detail ? '' : ' single'}`)
+function row({ id, title, kind, status, need, detail, unread, parent, from }, depth) {
+  const item = el('button', `row ${status} ${need ?? ''}${detail ? '' : ' single'}${unread ? ' unread' : ''}`)
   item.type = 'button'
   item.dataset.id = id
   item.dataset.depth = depth
   const mark = el('span', 'mark')
   mark.setAttribute('role', 'img')
-  mark.setAttribute('aria-label', need ?? (status === 'holding' ? 'waiting for another chat' : status))
+  mark.setAttribute('aria-label', need ?? (status === 'holding' ? `waiting for another chat${unread ? ', finished something you have not opened' : ''}` : status))
   const sign = el('span', `kind ${kind}`)
   sign.setAttribute('role', 'img')
   sign.setAttribute('aria-label', KINDS[kind])
   sign.title = KINDS[kind]
+  const drawing = document.getElementById(`sign-${kind}`)
+  if (drawing) sign.append(drawing.content.cloneNode(true))
   item.append(mark, el('span', 'title', title), sign)
   if (detail) item.append(el('span', 'detail', detail))
   if (from && !parent) item.append(el('span', 'from', `from ${from}`))
@@ -44,8 +47,33 @@ function row({ id, title, kind, status, need, detail, parent, from }, depth) {
     item.title = `Subchat of ${from}`
     item.setAttribute('aria-description', item.title)
   }
+  const off = el('button', 'remove')
+  off.type = 'button'
+  off.title = 'Remove from the widget (/widget-add brings it back)'
+  off.setAttribute('aria-label', `Remove ${title} from the widget`)
+  entry.append(item, off)
+  return entry
+}
+
+function removedRow({ id, title }) {
+  const item = el('button', 'row back single')
+  item.type = 'button'
+  item.dataset.back = id
+  item.setAttribute('aria-label', `Put ${title} back`)
+  item.append(el('span', 'mark'), el('span', 'title', title))
+  const entry = el('li', '')
   entry.append(item)
   return entry
+}
+
+function renderRemoved(removed) {
+  headline.replaceChildren(el('span', 'count', removed.length), 'removed')
+  const items = el('ul', 'rows')
+  items.append(...removed.map(removedRow))
+  const done = el('button', 'done', 'Done')
+  done.type = 'button'
+  const hint = removed.length ? 'Click a chat to put it back. It shows as soon as it is active.' : 'No chats are removed.'
+  list.replaceChildren(el('p', 'note', hint), items, done)
 }
 
 // The line from a chat to its next subchat runs on past everything in between.
@@ -71,7 +99,8 @@ function summary(rows) {
   return [el('span', 'count', rows.filter(r => r.status === top).length), top]
 }
 
-function render({ recognised, version, rows }) {
+function render({ recognised, version, rows, removed }) {
+  if (adding) return renderRemoved(removed)
   headline.replaceChildren(...summary(rows))
   if (!recognised) {
     list.replaceChildren(el('p', 'note', `Can't read Claude's session data${version ? ` (Claude version ${version})` : ''}`))
@@ -106,13 +135,32 @@ function family(entry) {
 async function load() {
   const before = moves
   const turn = ++turns
-  const result = await invoke('list').catch(() => ({ recognised: false, rows: [] }))
-  const next = JSON.stringify(result)
+  const result = await invoke('list').catch(() => ({ recognised: false, rows: [], removed: [] }))
+  if (result.add) show(true)
+  const next = JSON.stringify({ ...result, add: false })
   // A new list under a held button would lose the click or the drag.
   if (next !== shown && !press && before === moves && turn === turns) {
     render(result)
     shown = next
   }
+}
+
+function show(removed) {
+  adding = removed
+  shown = undefined
+}
+
+async function remove(entry) {
+  const id = entry.firstChild.dataset.id
+  const beside = entry.nextElementSibling ?? entry.previousElementSibling
+  beside?.firstChild.focus()
+  await invoke('remove', { id })
+  load()
+}
+
+async function putBack(id) {
+  await invoke('put_back', { id })
+  load()
 }
 
 async function refresh() {
@@ -137,7 +185,7 @@ async function reorder() {
 // The list holds the pointer, not the row: a row loses it when it moves in the page.
 list.addEventListener('pointerdown', e => {
   const row = e.target.closest('.row')
-  if (!row || e.button !== 0) return
+  if (!row || adding || e.button !== 0) return
   list.setPointerCapture(e.pointerId)
   press = { row, y: e.clientY }
 })
@@ -167,14 +215,21 @@ list.addEventListener('lostpointercapture', () => {
   }
   press = undefined
 })
-// The mouse is handled above; a click without one comes from the keyboard or a screen reader.
 list.addEventListener('click', e => {
-  const row = e.target.closest('.row')
-  if (row && e.detail === 0) open(row)
+  const button = e.target.closest('button')
+  if (!button) return
+  if (button.className === 'remove') remove(button.parentElement)
+  else if (button.dataset.back) putBack(button.dataset.back)
+  else if (button.className === 'done') {
+    show(false)
+    load()
+  }
+  // The mouse is handled above; a click on a chat without one comes from the keyboard or a screen reader.
+  else if (e.detail === 0) open(button)
 })
 list.addEventListener('keydown', e => {
   const entry = e.target.closest('.row')?.parentElement
-  if (!entry || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
+  if (!entry || adding || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
   e.preventDefault()
   const mine = family(entry)
   let other = e.key === 'ArrowUp' ? entry.previousElementSibling : mine.at(-1).nextElementSibling
@@ -200,4 +255,14 @@ grip.addEventListener('pointermove', e => {
 grip.addEventListener('lostpointercapture', () => (from = undefined))
 
 document.getElementById('close').addEventListener('click', () => invoke('close'))
+
+const theme = document.getElementById('theme')
+const dark = matchMedia('(prefers-color-scheme: dark)')
+function nameTheme() {
+  theme.title = dark.matches ? 'Light mode' : 'Dark mode'
+  theme.setAttribute('aria-label', `Switch to ${theme.title.toLowerCase()}`)
+}
+dark.addEventListener('change', nameTheme)
+nameTheme()
+theme.addEventListener('click', () => invoke('set_theme', { dark: !dark.matches }))
 refresh()

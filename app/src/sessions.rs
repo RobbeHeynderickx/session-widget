@@ -1,7 +1,7 @@
 //! Claude's config folder in, card rows out. Claude's files are undocumented and may
 //! change in any update, so whatever does not parse is skipped.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -63,6 +63,8 @@ pub struct Row {
     pub need: Option<Need>,
     pub detail: String,
     pub active_at: u64,
+    /// It waits, but finished something first that the person has not opened.
+    pub unread: bool,
     /// The row of the chat it was started from.
     pub parent: Option<String>,
     /// The title of that chat, also when it is not listed.
@@ -78,8 +80,23 @@ pub struct Row {
 }
 
 /// Puts the rows in the order the person dragged them into; chats that are not in it yet come on top.
-/// Marks the chats that wait for one they started, and drops those where nothing happens.
-pub fn settle(rows: &mut Vec<Row>) {
+/// A chat the person took off the card, with its title to find it back by.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+pub struct Removed {
+    pub id: String,
+    pub title: String,
+}
+
+impl Row {
+    /// What a chat is remembered by: in the desktop app it keeps its id when Claude Code starts a new session in it.
+    pub fn lasting_id(&self) -> &str {
+        self.chat.as_deref().unwrap_or(&self.id)
+    }
+}
+
+/// Marks the chats that wait for one they started, and drops those where nothing happens or that
+/// the person took off the card.
+pub fn settle(rows: &mut Vec<Row>, removed: impl Fn(&Row) -> bool) {
     // One step up the family each time round: the chat a chat waits for can be waiting itself.
     loop {
         let mut found = vec![];
@@ -96,10 +113,11 @@ pub fn settle(rows: &mut Vec<Row>) {
             break;
         }
         for (i, detail) in found {
+            rows[i].unread = rows[i].status == Status::Finished;
             (rows[i].status, rows[i].detail) = (Status::Holding, detail);
         }
     }
-    rows.retain(|row| row.status != Status::Idle);
+    rows.retain(|row| row.status != Status::Idle && !removed(row));
     let listed: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
     for row in rows {
         row.parent = row.parent.take().filter(|id| listed.contains(id));
@@ -256,6 +274,7 @@ fn row(
         need,
         detail,
         active_at: record["updatedAt"].as_u64().or(changed).or(record["startedAt"].as_u64()).unwrap_or(0),
+        unread: false,
         parent: None,
         from: None,
         awaited: false,

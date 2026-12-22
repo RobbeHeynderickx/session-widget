@@ -34,9 +34,15 @@ class P { static int Main(string[] a) {
   $r = Invoke-Launch $h ($good + '-ConfigDir', $config)
   Assert-Equal 'first run' $r.text 'Widget installed and opened.'
   $log = Join-Path $h '9.9.9\started.txt'
+  # The launcher waits one second at most; on a busy build machine the app can take longer to start.
+  for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $log); $i++) { Start-Sleep -Milliseconds 100 }
   Assert-Equal 'app gets the config folder in one piece' (Get-Content -LiteralPath $log -Encoding UTF8) "--config-dir|$config"
   Assert-Equal 'status after install' (Invoke-Launch $h ($good + '-Status')).installed 'True'
   Assert-Equal 'no download left over' @(Get-ChildItem -LiteralPath $h -File).Count 0
+
+  $r = Invoke-Launch $h ($good + '-Add')
+  Assert-Equal 'widget-add says what to do' $r.text 'Widget opened: click the chats you want back.'
+  Assert-Equal 'widget-add leaves its sign for the card' (Test-Path -LiteralPath (Join-Path $h 'add')) 'True'
 
   $gone = '-Url', 'file:///C:/no/such/file.exe', '-Sha256', $sha, '-Version', '9.9.9'
   Assert-Equal 'second run downloads nothing' (Invoke-Launch $h $gone).text 'Widget opened.'

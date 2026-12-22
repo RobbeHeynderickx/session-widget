@@ -41,6 +41,7 @@ fn row(id: &str) -> Row {
         need: None,
         detail: String::new(),
         active_at: 0,
+        unread: false,
         parent: None,
         from: None,
         awaited: false,

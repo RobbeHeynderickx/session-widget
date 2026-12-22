@@ -30,6 +30,8 @@ check 'app gets the config folder in one piece' "$(cat "$root/opened.txt")" "$ap
 check 'app is unpacked' "$(cat "$app/Contents/Info.plist")" hello
 check 'status after install' "$(run "$root/home" "$url" "$sha" 9.9.9 '' status)" '{"installed":true}'
 check 'no download left over' "$(ls -A "$root/home")" 9.9.9
+check 'widget-add says what to do' "$(run "$root/home" "$url" "$sha" 9.9.9 '' add)" '{"ok":true,"text":"Widget opened: click the chats you want back."}'
+check 'widget-add leaves its sign for the card' "$([ -f "$root/home/add" ] && echo yes)" yes
 check 'second run downloads nothing' "$(run "$root/home" file:///no/such "$sha" 9.9.9 '')" '{"ok":true,"text":"Widget opened."}'
 touch "$root/open-fails"
 check 'an app that will not open is reported' "$(run "$root/home" "$url" "$sha" 9.9.9 '')" "{\"ok\":false,\"text\":\"Widget could not be opened: The 'app' cannot be opened\"}"

@@ -12,6 +12,8 @@ fn link(chat: &str) -> Option<String> {
     match place {
         "local" if valid => Some(format!("claude://code/continue?session={chat}")),
         "session" if valid => Some(format!("claude://claude.ai/epitaxy/{chat}")),
+        // A Cowork task in the cloud.
+        "cse" if valid => Some(format!("claude://claude.ai/cowork/{chat}")),
         _ => None,
     }
 }
@@ -186,9 +188,10 @@ mod tests {
     #[test]
     fn a_remote_chat_opens_in_the_desktop_app() {
         assert_eq!(link("session_01AbC").as_deref(), Some("claude://claude.ai/epitaxy/session_01AbC"));
-        for bad in ["session_", "session_a/../b", "session_a?x", "session_a b", "cse_01AbC", "other_1", "session"] {
+        assert_eq!(link("cse_01AbC").as_deref(), Some("claude://claude.ai/cowork/cse_01AbC"));
+        for bad in ["session_", "session_a/../b", "session_a?x", "session_a b", "cse_", "cse_a/b", "other_1", "session"] {
             assert_eq!(link(bad), None, "{bad}");
         }
-        assert!(!open(0, Some("cse_01AbC")), "a chat without a process has no window");
+        assert!(!open(0, Some("other_1")), "a chat without a process has no window");
     }
 }

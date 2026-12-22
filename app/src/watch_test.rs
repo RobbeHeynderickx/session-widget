@@ -41,7 +41,7 @@ const ANSWERED: &str = "Received permission response for 1f-2: once (tool: mcp__
 
 fn row(chat: Option<&str>, status: Status) -> Row {
     let chat = chat.map(String::from);
-    Row { id: "s".into(), title: "T".into(), kind: Kind::Code, status, need: None, detail: String::new(), active_at: 1, parent: None, from: None, awaited: false, pid: 7, chat }
+    Row { id: "s".into(), title: "T".into(), kind: Kind::Code, status, need: None, detail: String::new(), active_at: 1, unread: false, parent: None, from: None, awaited: false, pid: 7, chat }
 }
 
 /// Reads the log and shows this one row, with or without its window in front.
@@ -141,4 +141,23 @@ fn a_half_written_line_waits_and_a_new_log_starts_over() {
     fs::write(&log.0, format!("x: 1f-2: once\n {ANSWERED}\n")).unwrap();
     watch.read_log();
     assert!(!watch.asks("local_a"));
+}
+
+#[test]
+fn a_remote_chat_opened_here_is_seen_before_the_list_says_so() {
+    const OPEN_REMOTE: &str = "[CCD] LocalSessions.setFocusedSession: sessionId=session_r";
+    let log = Log::new(&[OPEN_REMOTE, OPEN_NONE]);
+    let mut watch = log.watch();
+    let mut remote = |lines: &[&str], active_at| {
+        log.add(lines);
+        watch.read_log();
+        let mut rows = [Row { active_at, ..row(Some("session_r"), Status::Finished) }];
+        watch.mark_remote(&mut rows);
+        rows[0].status
+    };
+    assert_eq!(remote(&[], 5), Status::Finished, "opened before the card was: it can have finished since");
+    assert_eq!(remote(&[OPEN_REMOTE], 5), Status::Idle);
+    assert_eq!(remote(&[OPEN_NONE], 5), Status::Idle, "the list is still the old one");
+    assert_eq!(remote(&[], 6), Status::Finished, "it finished something again");
+    assert_eq!(remote(&[], 6), Status::Finished);
 }

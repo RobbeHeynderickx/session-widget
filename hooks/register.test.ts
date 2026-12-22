@@ -53,6 +53,18 @@ test('on macOS it runs the shell script', async ($, on) => {
   expect(ran[1]!.slice(-4)).toEqual(['https://x/m.zip', 'bb', '1.2.3', ''])
 })
 
+test('widget-add asks for the removed chats, once the widget is there', async ($, on) => {
+  const windows = machine(on, { OS: 'Windows_NT' }, true, OPENED)
+  await $.command.run({ ...WIDGET, command: 'widget-add' })
+  expect(windows.ran.map(argv => argv.at(-1))).toEqual(['-Status', '-Add'])
+})
+
+test('widget-add does the same on macOS', async ($, on) => {
+  const { ran } = machine(on, {}, true, OPENED)
+  await $.command.run({ ...WIDGET, command: 'widget-add' })
+  expect(ran.map(argv => argv.at(-1))).toEqual(['status', 'add'])
+})
+
 test('the first run says it is downloading, with the real size', async ($, on) => {
   const { toasts } = machine(on, { OS: 'Windows_NT' }, false, '{"ok":true,"text":"Widget installed and opened."}')
   expect((await $.command.run(WIDGET)).text).toBe('Widget installed and opened.')

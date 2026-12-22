@@ -105,7 +105,7 @@ impl Remote {
         };
         let kind = if computer { Kind::Remote } else { Kind::Cloud };
         let at = chat["updated_at"].as_str().and_then(crate::sessions::epoch_ms);
-        row(&chat["id"], &chat["title"], kind, status, need, dated(detail, status, age), at)
+        row(&chat["id"], &chat["title"], kind, status, need, dated(detail, age), at)
     }
 }
 
@@ -120,18 +120,17 @@ fn name(query: &Value) -> Option<&str> {
 fn cowork(task: &Value, age: u64) -> Option<Row> {
     let (status, detail) = match task["liveStatus"].as_str() {
         _ if task["isArchived"] == true => return None,
-        Some("requires_action") => (Status::Waiting, "Waiting for you, in the cloud"),
+        Some("awaiting") => (Status::Waiting, "Waiting for you, in the cloud"),
         _ if task["isRunning"] == true => (Status::Working, "In the cloud"),
         _ => return None,
     };
     let at = task["lastActivityAt"].as_f64().map(|at| at as u64);
-    row(&task["sessionId"], &task["title"], Kind::Cowork, status, None, dated(detail.into(), status, age), at)
+    row(&task["sessionId"], &task["title"], Kind::Cowork, status, None, dated(detail.into(), age), at)
 }
 
 /// The app does not refresh its list all the time, so news that can be old says so.
-fn dated(detail: String, status: Status, age: u64) -> String {
+fn dated(detail: String, age: u64) -> String {
     match age {
-        _ if !matches!(status, Status::Working | Status::Waiting) => detail,
         0..=1 => detail,
         2..=59 => format!("{detail}, {age} min ago"),
         _ => format!("{detail}, {} h ago", age / 60),
@@ -141,7 +140,7 @@ fn dated(detail: String, status: Status, age: u64) -> String {
 fn row(id: &Value, title: &Value, kind: Kind, status: Status, need: Option<Need>, detail: String, at: Option<u64>) -> Option<Row> {
     let id = id.as_str()?.to_string();
     let title = title.as_str().filter(|t| !t.is_empty()).unwrap_or("Claude session").to_string();
-    Some(Row { chat: Some(id.clone()), id, title, kind, status, need, detail, active_at: at.unwrap_or(0), parent: None, from: None, awaited: true, pid: 0 })
+    Some(Row { chat: Some(id.clone()), id, title, kind, status, need, detail, active_at: at.unwrap_or(0), unread: false, parent: None, from: None, awaited: true, pid: 0 })
 }
 
 /// The files in a folder and the folders in it, with when they changed.

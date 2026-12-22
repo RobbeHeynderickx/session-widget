@@ -18,6 +18,8 @@ pub struct Watch {
     asks: HashMap<String, String>,
     working: HashSet<String>,
     unseen: HashSet<String>,
+    /// Remote chats opened here while the card is there, and how new they were.
+    opened: HashMap<String, Option<u64>>,
 }
 
 impl Watch {
@@ -36,8 +38,12 @@ impl Watch {
             return;
         }
         let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        self.read = Some(from + whole as u64);
+        let first = self.read.replace(from + whole as u64).is_none();
         String::from_utf8_lossy(&bytes[..whole]).lines().for_each(|line| self.line(line.trim_end()));
+        if first {
+            // Opened some time ago: such a chat can have finished again since.
+            self.opened.clear();
+        }
     }
 
     fn line(&mut self, line: &str) {
@@ -53,6 +59,9 @@ impl Watch {
                 self.unseen.remove(&left);
             }
             self.unseen.remove(chat);
+            if chat.starts_with("session_") {
+                self.opened.insert(chat.into(), None);
+            }
             self.open = (chat != "null").then(|| chat.into());
         } else if let Some(ask) = after("Emitted tool permission request ") {
             if let (Some((id, _)), Some((_, chat))) = (ask.split_once(' '), ask.rsplit_once(" in session ")) {
@@ -67,6 +76,16 @@ impl Watch {
 
     pub fn asks(&self, chat: &str) -> bool {
         self.asks.values().any(|asking| asking == chat)
+    }
+
+    /// The app's list of remote chats can lag behind: one opened here since is seen.
+    pub fn mark_remote(&mut self, rows: &mut [Row]) {
+        for row in rows.iter_mut().filter(|row| row.status == Status::Finished) {
+            let Some(seen) = row.chat.as_ref().and_then(|chat| self.opened.get_mut(chat)) else { continue };
+            if *seen.get_or_insert(row.active_at) >= row.active_at {
+                row.status = Status::Idle;
+            }
+        }
     }
 
     /// Marks the chats at rest that the person has not seen since they finished.

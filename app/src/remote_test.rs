@@ -45,6 +45,7 @@ fn lists_what_runs_elsewhere_and_what_it_needs() {
         ("Held up", Kind::Remote, Status::Waiting, None, "Waiting for you, on another computer"),
         ("Idle \u{2014} \u{e9}\u{e9}n", Kind::Remote, Status::Idle, None, other),
         ("Running", Kind::Remote, Status::Working, None, other),
+        ("Task ask", Kind::Cowork, Status::Waiting, None, "Waiting for you, in the cloud, 1 h ago"),
         ("Task busy", Kind::Cowork, Status::Working, None, "In the cloud, 1 h ago"),
         ("Unread", Kind::Remote, Status::Finished, None, "Finished, not opened yet"),
     ]);
@@ -65,9 +66,10 @@ fn a_subchat_names_the_chat_it_came_from() {
 
 #[test]
 fn says_how_old_the_news_is_and_drops_it_after_half_a_day() {
-    let detail = |now| rows(now).into_iter().find(|r| r.title == "Running").map(|r| r.detail);
-    assert_eq!(detail(NOW + 9 * 60_000).unwrap(), "On another computer, 9 min ago");
-    assert_eq!(detail(NOW + 13 * 3_600_000), None);
+    let detail = |title: &str, now| rows(now).into_iter().find(|r| r.title == title).map(|r| r.detail);
+    assert_eq!(detail("Running", NOW + 9 * 60_000).unwrap(), "On another computer, 9 min ago");
+    assert_eq!(detail("Unread", NOW + 9 * 60_000).unwrap(), "Finished, not opened yet, 9 min ago");
+    assert_eq!(detail("Running", NOW + 13 * 3_600_000), None);
 }
 
 #[test]
@@ -79,7 +81,7 @@ fn keeps_the_last_list_when_other_files_come_or_go() {
     store(&app, "d94", STORED);
     remote.read();
     let count = remote.rows(NOW).len();
-    assert_eq!(count, 8, "without a known machine id this computer's own chat is listed too");
+    assert_eq!(count, 9, "without a known machine id this computer's own chat is listed too");
     store(&app, "d95", b"not a list");
     store(&app, "d96", &STORED[..STORED.len() / 2]);
     fs::remove_file(app.0.join(STORE).join("5/0d/d94")).unwrap();

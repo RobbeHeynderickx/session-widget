@@ -33,6 +33,8 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
   repository's releases, checks it against the fingerprint in the plugin, and opens it.
 - The number at the top counts what matters most: sessions waiting for you, else finished ones you have not opened yet, else working.
 - Only active chats are listed. One where nothing happens, and that you have seen, goes away until it does something again.
+- To take a chat off the card, point at it and click the minus on its right. `/widget-add` opens the card with the chats you removed: click one to put it back, then Done. A removed chat stays away until then, also when it needs you.
+- The sun or moon at the top switches between light and dark. Until you use it, the card follows your system.
 - Drag it by its top bar, resize it with the bottom-right corner or any edge, close it with ✕. It remembers its place.
 - Click a chat to open it. A chat in the Claude desktop app opens there; for one in a terminal, the terminal's window comes to the front (the window, not the tab).
 - Drag a chat up or down to choose your own order. From then on chats stay where you put them, and new ones appear on top. Subchats move along with their chat. With the keyboard: Tab to a chat, Enter opens it, Alt+↑ or Alt+↓ moves it.
@@ -48,7 +50,7 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 | red, **!** | stopped by an error or a usage limit |
 | orange, half disc | waiting for you, reason unknown |
 | green tile, dot | finished, and you have not opened it since |
-| grey tile, hourglass | waiting for a chat it started to finish; the second line says which |
+| grey tile, hourglass | waiting for a chat it started to finish; the second line says which. A green dot on the corner: it finished something first, and you have not opened it since |
 
 The small sign on the right says where the session is:
 
@@ -57,12 +59,13 @@ The small sign on the right says where the session is:
 | `</>` | Claude Code in the desktop app or VS Code |
 | `>_` in a filled window | Claude Code in a terminal, or started by a script |
 | speech bubble | Cowork (see Limits) |
-| blue globe | Claude Code on another computer of yours, or in the cloud; the second line says which, unless it has finished |
+| blue screen | Claude Code on another computer of yours |
+| blue cloud | Claude Code in the cloud |
 
 ## What it reads
 
 The card reads Claude's own session records (`~/.claude/sessions`) and the last 64 KB of
-each running session's log (`~/.claude/projects`), every two seconds. From the
+each running session's log (`~/.claude/projects`), every two seconds. The chats you removed, your order and the card's place are kept in `~/.session-widget`. From the
 Claude desktop app's own log (`main.log`) it takes three things: which chat is open, when a
 chat finished, and whether a permission question is open. From the app's own files it also takes
 which chat was started from which (`claude-code-sessions`), and the list of remote chats it last
@@ -79,7 +82,7 @@ card says it can't read the session data. The link that opens a chat in the desk
   dropped. Chats on another computer show while that computer is connected through Remote Control.
 - Which chat started which is only known for chats in the desktop app and remote ones.
 - No claude.ai chats, in a browser or in the desktop app, and no sessions inside WSL. Cowork normally keeps its sessions in a sandbox
-  of its own, where the card cannot see them; tasks it runs in the cloud show while they work.
+  of its own, where the card cannot see them; tasks it runs in the cloud show while they work or wait for you.
 - One Claude config folder: the one used by the session that opened the card.
 - Older versions of Claude Code do not always record their state. For those the card goes by the session's log and, for a command, by whether it runs. An approval for a command or a file edit shows after ten seconds; one for another tool, such as a web page, looks like work.
 - A finished session counts as a question when one is near the end of its last message, so now and then a rhetorical question will too. So does a request to report back ("tell me when it is saved"), in English and Dutch.

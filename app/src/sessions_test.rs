@@ -624,7 +624,7 @@ fn settled(chats: &[(&str, Status, Option<&str>)], own: &[&str]) -> Vec<String> 
         (row.parent, row.from) = (parent.map(String::from), parent.map(str::to_uppercase));
         row.awaited = parent.is_some() && !own.contains(id);
     }
-    settle(&mut rows);
+    settle(&mut rows, |_| false);
     let mut shown: Vec<_> = rows
         .iter()
         .map(|r| format!("{} {:?} {} <{}>{}", r.id, r.status, r.detail, r.parent.as_deref().unwrap_or(""), r.from.as_deref().unwrap_or("")))
@@ -682,4 +682,38 @@ fn a_hidden_chat_keeps_its_place_when_the_others_are_moved() {
 fn a_chat_with_a_command_still_running_is_active() {
     assert_eq!(need("shell", "", &say("Started it.")).0, Status::Working);
     assert_eq!(need("shell", "", &say("Started it.\n\nShall I push it?")).0, Status::Waiting);
+}
+
+#[test]
+fn a_chat_that_waits_still_says_it_has_something_new() {
+    let unread = |status| {
+        let mut rows = config(&[busy("a"), busy("b")]).list().rows;
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        rows[0].status = status;
+        (rows[1].parent, rows[1].awaited) = (Some("a".into()), true);
+        settle(&mut rows, |_| false);
+        (rows[0].status, rows[0].unread)
+    };
+    assert_eq!(unread(Status::Finished), (Status::Holding, true));
+    assert_eq!(unread(Status::Idle), (Status::Holding, false));
+}
+
+#[test]
+fn a_chat_taken_off_the_card_stays_away_but_still_counts_for_the_others() {
+    let family = |removed: &str| {
+        let mut b = busy("b");
+        b["hostSessionId"] = json!("local_b");
+        let mut rows = config(&[busy("a"), b, busy("c")]).list().rows;
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        rows[0].status = Status::Idle;
+        for i in [1, 2] {
+            (rows[i].parent, rows[i].from, rows[i].awaited) = (Some("abb".get(i - 1..i).unwrap().into()), Some("T".into()), true);
+        }
+        rows[1].status = Status::Idle;
+        settle(&mut rows, |row| row.lasting_id() == removed);
+        rows.into_iter().map(|r| format!("{} {:?} <{}>", r.id, r.status, r.parent.unwrap_or_default())).collect::<Vec<_>>()
+    };
+    assert_eq!(family(""), ["a Holding <>", "b Holding <a>", "c Working <b>"]);
+    assert_eq!(family("local_b"), ["a Holding <>", "c Working <>"]);
+    assert_eq!(family("b"), family(""), "the id of the session in it can change");
 }

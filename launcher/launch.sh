@@ -1,12 +1,12 @@
 #!/bin/sh
 # Downloads the widget once, checks it, and starts it so that it outlives the session.
-# usage: launch.sh <url> <sha256> <version> <config folder or ''> [status]
+# usage: launch.sh <url> <sha256> <version> <config folder or ''> [status | add]
 # The last line on stdout is JSON: {"installed"} with status, else {"ok","text"}.
-url=$1 sha=$2 version=$3 config=$4
+url=$1 sha=$2 version=$3 config=$4 task=$5
 base=${SESSION_WIDGET_HOME:-$HOME/.session-widget}
 app="$base/$version/Session Widget.app"
 
-if [ "$5" = status ]; then
+if [ "$task" = status ]; then
   [ -d "$app" ] && echo '{"installed":true}' || echo '{"installed":false}'
   exit
 fi
@@ -29,6 +29,11 @@ if [ ! -d "$app" ]; then
   error=$(mv "$tmp/app/Session Widget.app" "$base/$version/" 2>&1) || [ -d "$app" ] || fail "$error"
 fi
 
+if [ "$task" = add ]; then
+  # The card looks for this, also when it is open already.
+  : > "$base/add" || fail "cannot write to $base"
+  text='Widget opened: click the chats you want back.'
+fi
 if [ -n "$config" ]; then set -- --args --config-dir "$config"; else set --; fi
 error=$(open "$app" "$@" 2>&1) || fail "$error"
 printf '{"ok":true,"text":"%s"}\n' "$text"

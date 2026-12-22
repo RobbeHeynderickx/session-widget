@@ -61,7 +61,7 @@ body {
 header {
   position: relative;
   flex: none;
-  padding: 13px 48px 9px 17px;
+  padding: 13px 76px 9px 17px;
 }
 
 /* Presses on the text land on the header, which drags the window. */
@@ -99,6 +99,7 @@ h1 {
   color: var(--ink);
 }
 
+#theme,
 #close {
   position: absolute;
   top: 11px;
@@ -113,14 +114,41 @@ h1 {
   color: var(--quiet);
 }
 
+#theme {
+  right: 39px;
+}
+
+#theme svg {
+  width: 16px;
+}
+
+#theme svg,
 #close svg {
-  width: 10px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
 }
 
+#close svg {
+  width: 10px;
+}
+
+.sun {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .sun {
+    display: inline;
+  }
+
+  .moon {
+    display: none;
+  }
+}
+
+#theme:hover,
 #close:hover {
   background: var(--hover);
   color: var(--ink);
@@ -157,7 +185,6 @@ main::-webkit-scrollbar-thumb {
 }
 
 .sub {
-  position: relative;
   padding-left: calc(22px * var(--depth));
 }
 
@@ -305,6 +332,23 @@ main::-webkit-scrollbar-thumb {
   clip-path: polygon(0 0, 100% 0, 100% 16%, 62% 50%, 100% 84%, 100% 100%, 0 100%, 0 84%, 38% 50%, 0 16%);
 }
 
+/* Finished something first, and that is not opened yet. */
+.unread .mark {
+  position: relative;
+}
+
+.unread .mark::after {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--tile);
+  border-radius: 50%;
+  background: var(--finished);
+  content: "";
+}
+
 /* Only rows that need the person are solid blocks of colour. */
 .waiting {
   background: var(--waiting);
@@ -427,26 +471,77 @@ main::-webkit-scrollbar-thumb {
   content: "";
 }
 
-/* A globe, and the only sign with a colour: this one does not run here. */
+/* The only signs with a colour: these do not run here. */
 .remote,
 .cloud {
   color: var(--elsewhere);
 }
 
-.remote::before,
-.cloud::before {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid;
+.kind svg {
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Over the sign of the chat the mouse or the keyboard is at. */
+.rows li {
+  position: relative;
+}
+
+.remove {
+  position: absolute;
+  top: 4px;
+  right: 9px;
+  width: 24px;
+  height: 24px;
+  border: 0;
   border-radius: 50%;
+  background: linear-gradient(currentColor, currentColor) 50% / 10px 2px no-repeat var(--shell);
+  color: var(--ink);
+  opacity: 0;
+}
+
+li:hover > .remove,
+li:focus-within > .remove {
+  opacity: 1;
+}
+
+.remove:hover {
+  background-color: var(--hover);
+}
+
+.dragging + .remove {
+  display: none;
+}
+
+.back .mark {
+  background: var(--holding);
+}
+
+/* A plus. */
+.back .mark::before {
   background:
-    linear-gradient(currentColor, currentColor) 50% / 100% 1.5px no-repeat,
-    radial-gradient(ellipse 3.5px 6px, transparent calc(100% - 1.5px), currentColor calc(100% - 1px) 100%, transparent 100%);
-  content: "";
+    linear-gradient(currentColor, currentColor) 50% / 12px 2.5px no-repeat,
+    linear-gradient(currentColor, currentColor) 50% / 2.5px 12px no-repeat;
+}
+
+.done {
+  display: block;
+  margin: 8px 8px 0 auto;
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--shell);
+  font: inherit;
+  font-weight: 600;
 }
 
 .note {
-  margin: 0 8px;
+  margin: 0 8px 5px;
   padding: 12px;
   border-radius: 14px;
   background: var(--tile);

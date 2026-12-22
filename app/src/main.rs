@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
+    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, Theme, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
 
@@ -35,6 +35,20 @@ struct Card {
     saved: Mutex<Option<Rect>>,
     order_file: PathBuf,
     order: Mutex<Vec<String>>,
+    removed_file: PathBuf,
+    removed: Mutex<Vec<sessions::Removed>>,
+    /// `/widget-add` puts this file here: macOS gives a running app no other sign.
+    add_file: PathBuf,
+    theme_file: PathBuf,
+}
+
+#[derive(serde::Serialize)]
+struct View {
+    #[serde(flatten)]
+    listing: sessions::Listing,
+    removed: Vec<sessions::Removed>,
+    /// The person asked for the removed chats just now.
+    add: bool,
 }
 
 impl Card {
@@ -50,12 +64,22 @@ impl Card {
         watch.mark(&mut listing.rows, open::in_front);
         let mut remote = self.remote.lock().unwrap();
         remote.read();
-        listing.rows.extend(remote.rows(now));
+        let mut elsewhere = remote.rows(now);
+        watch.mark_remote(&mut elsewhere);
+        listing.rows.extend(elsewhere);
         families.link(&mut listing.rows);
-        sessions::settle(&mut listing.rows);
+        let removed = self.removed.lock().unwrap();
+        sessions::settle(&mut listing.rows, |row| removed.iter().any(|r| r.id == row.lasting_id()));
         listing.rows.sort_by_key(|row| row.status);
         sessions::arrange(&mut listing.rows, &self.order.lock().unwrap());
         listing
+    }
+
+    fn change_removed(&self, change: impl FnOnce(&mut Vec<sessions::Removed>)) {
+        let mut removed = self.removed.lock().unwrap();
+        change(&mut removed);
+        // Not saved, it still holds until the card closes.
+        let _ = std::fs::write(&self.removed_file, serde_json::to_vec(&*removed).unwrap());
     }
 
     /// Writes the card's place to disk when it changed.
@@ -75,9 +99,27 @@ impl Card {
 }
 
 #[tauri::command(async)]
-fn list(window: WebviewWindow, card: State<Card>) -> sessions::Listing {
+fn list(window: WebviewWindow, card: State<Card>) -> View {
     card.remember(&window);
-    card.sessions()
+    let listing = card.sessions();
+    let add = std::fs::remove_file(&card.add_file).is_ok();
+    let removed = card.removed.lock().unwrap().clone();
+    View { listing, removed, add }
+}
+
+#[tauri::command(async)]
+fn remove(card: State<Card>, id: &str) {
+    let Some(row) = card.sessions().rows.into_iter().find(|row| row.id == id) else { return };
+    card.change_removed(|removed| {
+        removed.insert(0, sessions::Removed { id: row.lasting_id().into(), title: row.title.clone() });
+        // shortcut: the oldest of more than 200 comes back by itself.
+        removed.truncate(200);
+    });
+}
+
+#[tauri::command]
+fn put_back(card: State<Card>, id: &str) {
+    card.change_removed(|removed| removed.retain(|r| r.id != id));
 }
 
 /// False when there is no window to show.
@@ -104,6 +146,14 @@ fn resize(window: WebviewWindow, width: f64, height: f64) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     window.set_position(at)?;
     Ok(())
+}
+
+/// The card follows the system until the person picks one.
+#[tauri::command]
+fn set_theme(window: WebviewWindow, card: State<Card>, dark: bool) -> tauri::Result<()> {
+    let theme = if dark { Theme::Dark } else { Theme::Light };
+    let _ = std::fs::write(&card.theme_file, serde_json::to_vec(&theme)?);
+    window.set_theme(Some(theme))
 }
 
 #[tauri::command]
@@ -152,9 +202,10 @@ fn machine(config: &std::path::Path) -> Option<String> {
     Some(settings["remoteControlMachineId"].as_str()?.to_string())
 }
 
-fn build(app: &tauri::App, folder: PathBuf) -> tauri::Result<WebviewWindow> {
+fn build(app: &tauri::App, folder: PathBuf, theme: Option<Theme>) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Claude chats")
+        .theme(theme)
         .inner_size(DEFAULT.0, DEFAULT.1)
         .min_inner_size(MIN.0, MIN.1)
         .decorations(false)
@@ -174,14 +225,23 @@ fn build(app: &tauri::App, folder: PathBuf) -> tauri::Result<WebviewWindow> {
         .build()
 }
 
+/// What an earlier card wrote down.
+fn kept<T: serde::de::DeserializeOwned>(file: &std::path::Path) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
 fn open_card(app: &tauri::App) -> tauri::Result<()> {
     let home = app.path().home_dir()?;
     let data = home.join(".session-widget");
     std::fs::create_dir_all(&data)?;
     let bounds_file = data.join("bounds.json");
-    let saved = std::fs::read(&bounds_file).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let saved = kept(&bounds_file);
     let order_file = data.join("order.json");
-    let order = std::fs::read(&order_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let order = kept(&order_file).unwrap_or_default();
+    let removed_file = data.join("removed.json");
+    let theme_file = data.join("theme.json");
+    let theme: Option<Theme> = kept(&theme_file);
+    let removed = kept(&removed_file).unwrap_or_default();
     let config = config_dir(&home);
     app.manage(Card {
         remote: Mutex::new(remote::Remote::new(app_data(&home), machine(&config))),
@@ -192,13 +252,17 @@ fn open_card(app: &tauri::App) -> tauri::Result<()> {
         saved: Mutex::new(saved),
         order_file,
         order: Mutex::new(order),
+        removed_file,
+        removed: Mutex::new(removed),
+        add_file: data.join("add"),
+        theme_file: theme_file.clone(),
     });
 
     // After a crash, Windows can keep a dead card's engine folder in use: then take the next one.
     let window = ["webview", "webview-2", "webview-3"]
         .iter()
-        .find_map(|name| build(app, data.join(name)).ok())
-        .map_or_else(|| build(app, data.join("webview")), Ok)?;
+        .find_map(|name| build(app, data.join(name), theme).ok())
+        .map_or_else(|| build(app, data.join("webview"), theme), Ok)?;
 
     let area = |m: &tauri::Monitor| {
         let r = m.work_area();
@@ -253,7 +317,7 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
-        .invoke_handler(tauri::generate_handler![list, open_chat, reorder, resize, close])
+        .invoke_handler(tauri::generate_handler![list, open_chat, reorder, remove, put_back, set_theme, resize, close])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

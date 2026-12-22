@@ -5,7 +5,8 @@ param(
   [Parameter(Mandatory)][string]$Sha256,
   [Parameter(Mandatory)][string]$Version,
   [string]$ConfigDir,
-  [switch]$Status
+  [switch]$Status,
+  [switch]$Add
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
@@ -30,13 +31,17 @@ try {
     try { [IO.File]::Move($download, $app) } catch { if (-not (Test-Path -LiteralPath $app)) { throw } }
   }
 
+  # The card looks for this, also when it is open already.
+  if ($Add) { New-Item -ItemType File -Force (Join-Path $base 'add') | Out-Null }
   $start = @{ FilePath = $app; WorkingDirectory = $base; PassThru = $true }
   if ($ConfigDir) { $start.ArgumentList = '--config-dir', "`"$($ConfigDir.TrimEnd('\'))`"" }
   $process = Start-Process @start
   $null = $process.Handle   # without this, ExitCode stays empty
   if ($process.WaitForExit(1000) -and $process.ExitCode -ne 0) { throw "it stopped right away (code $($process.ExitCode))." }
 
-  $result = @{ ok = $true; text = $(if ($installed) { 'Widget opened.' } else { 'Widget installed and opened.' }) }
+  $text = if ($installed) { 'Widget opened.' } else { 'Widget installed and opened.' }
+  if ($Add) { $text = 'Widget opened: click the chats you want back.' }
+  $result = @{ ok = $true; text = $text }
 } catch {
   $reason = $_.Exception
   while ($reason.InnerException) { $reason = $reason.InnerException }

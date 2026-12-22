@@ -45,7 +45,7 @@ const cache = {
       query(['something_else', { size: 1.5, big: 12n, when: new Date(0), map: new Map([['a', new Set([1])]]), gap: [1, , 3] }], [true, -5], 1),
       query(['sessions_api_list_sessions', { statuses: ['active'] }], pages(chats), 1799999990000),
       query(['sessions_api_list_sessions', {}], pages([shared, chat('run', 'Running, older news', {})]), 1799999000000),
-      query(['cowork-remote-sessions', 'org', true], [task('busy', true, false), task('done', false, true)], 1799996400000),
+      query(['cowork-remote-sessions', 'org', true], [task('busy', true, false), task('done', false, true), { ...task('ask', false, false), liveStatus: 'awaiting' }], 1799996400000),
     ],
   },
 }
