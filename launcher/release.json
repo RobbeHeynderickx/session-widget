@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
-  "windows": { "url": "https://github.com/RobbeHeynderickx/session-widget/releases/download/v0.3.0/session-widget-windows-x64.exe", "sha256": "72a917d28e7a380b2e2d7a81cad930b70c9b6f0c4e7a1e4fecf715b195eae8be", "size": 3388928 },
+  "version": "0.4.0-windows",
+  "windows": { "url": "https://github.com/RobbeHeynderickx/session-widget/releases/download/v0.4.0/session-widget-windows-x64.exe", "sha256": "6f6c163cf27b6a75e9a016d1ea9478d2a8024ac285e921b5348905e9ac2199c0", "size": 3391488 },
   "macos": { "url": "https://github.com/RobbeHeynderickx/session-widget/releases/download/v0.3.0/session-widget-macos-universal.zip", "sha256": "2c1bb47668bb07adb16d6d65fbf301cdfed1442bf3bc5306375b014b49c25bb3", "size": 3085028 }
 }
